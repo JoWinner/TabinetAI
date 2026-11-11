@@ -28,12 +28,18 @@ export interface ActionReceipt {
 export interface ObservationCompleteness { complete: boolean; scope: 'page' | 'desktop'; reasons: string[]; framesObserved?: number; framesTotal?: number; controlsObserved?: number }
 export interface BrowserProgress { clicks:number; scrolls:number; recent:{action:'click'|'scroll';at:string;url:string;target?:string;destination?:string;fromY?:number;toY?:number}[] }
 export interface MasterPlan { title: string; explanation: string; intents: Intent[]; createBoard: boolean }
+export interface CapabilityRequest { operation: string; expectedOutput: string; downloadIds: string[] }
+export interface CapabilityCheckpoint {
+  version: 1; id: string; createdAt: string; goalId: string; goalRevision: string; minionId: string;
+  columnId?: string; steps: number; request: CapabilityRequest; inputs: { id: string; digest: string }[];
+  effect: 'none' | 'unknown';
+}
 export type MinionStatus = 'waiting' | 'opening' | 'working' | 'asking' | 'manual' | 'done' | 'attention' | 'stopped';
 export interface VerificationProgress { candidate:string; reason:string; reviewedAt:string; evidenceKey:string; steps:string[]; recheck?:boolean }
-export interface Minion { id: string; number: number; intent: Intent; columnId?: string; status: MinionStatus; activity: string; result: string; steps: number; visited: string[]; evidence?: SourceEvidence[]; receipts?:ActionReceipt[]; browserProgress?:BrowserProgress; attempts?: number; downloads?: BrowserDownload[]; uploads?: BrowserUpload[]; verification?: VerificationProgress }
+export interface Minion { id: string; number: number; intent: Intent; columnId?: string; status: MinionStatus; activity: string; result: string; steps: number; visited: string[]; evidence?: SourceEvidence[]; receipts?:ActionReceipt[]; browserProgress?:BrowserProgress; attempts?: number; downloads?: BrowserDownload[]; uploads?: BrowserUpload[]; verification?: VerificationProgress; creatorCheckpoint?: CapabilityCheckpoint }
 export type MasterStage = 'idle' | 'understanding' | 'clarifying' | 'approval' | 'creating' | 'working' | 'summarizing' | 'paused' | 'finished' | 'attention' | 'stopped';
 export interface Approval { id: string; minionId: string; description: string; sensitive?: boolean }
-export interface MasterState { id: string; stage: MasterStage; messages: MasterMessage[]; plan?: MasterPlan; minions: Minion[]; previousFindings?: Minion[]; activity: string; calls: number; sharedDecisions: number; localReuses?: number; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens: number }; approval?: Approval; connection: string; error?: string; streaming?: string; summary?: string; updatedAt?: string; limits?: RunLimits; limitsVersion?: number; policy?: BrowserPolicy; estimatedCost?: number; goals?: GoalSummary[] }
+export interface MasterState { id: string; creatorRevision?: string; stage: MasterStage; messages: MasterMessage[]; plan?: MasterPlan; minions: Minion[]; previousFindings?: Minion[]; activity: string; calls: number; sharedDecisions: number; localReuses?: number; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens: number }; approval?: Approval; connection: string; error?: string; streaming?: string; summary?: string; updatedAt?: string; limits?: RunLimits; limitsVersion?: number; policy?: BrowserPolicy; estimatedCost?: number; goals?: GoalSummary[] }
 export type BrowserAction =
   | { type: 'capture'; fields: { label: string; selector: string; attribute?: 'text' | 'href' | 'content' }[]; finish: boolean }
   | { type: 'navigate'; url: string }
@@ -46,6 +52,7 @@ export type BrowserAction =
   | { type: 'scroll'; direction: 'up' | 'down' }
   | { type: 'read' }
   | { type: 'wait'; target?: string; milliseconds?: number }
+  | ({ type: 'requestCapability' } & CapabilityRequest)
   | { type: 'takeover'; reason: string }
   | { type: 'screenshot' }
   | { type: 'captureImage'; target: string }

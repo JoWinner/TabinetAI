@@ -15,6 +15,7 @@ import { defaultLimits, defaultPolicy, validateLimits, restoreLimits, validatePo
 import * as desktop from './desktop';
 import { prepareSpace, spacePartition } from './spaces';
 import { exportGoal } from './export';
+import { createCapabilityCheckpoint } from './checkpoints';
 import { ArtifactStore } from './artifacts';
 import mammoth from 'mammoth';
 import { capturePage, compactWorkers, ReadRecipes } from './recipes';
@@ -100,6 +101,11 @@ export function validateAction(raw:unknown,userProvidedUrls:string[]=[]):Browser
     case 'read':return {type:'read'};
     case 'screenshot':return {type:'screenshot'};
     case 'captureImage':return {type:'captureImage',target:text('target',3000)};
+    case 'requestCapability': {
+      const ids = a.downloadIds;
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id || id.length > 100)) throw Error('Choose completed downloads for this report.');
+      return {type:'requestCapability',operation:text('operation',240),expectedOutput:text('expectedOutput',2000),downloadIds:ids};
+    }
     case 'takeover':return {type:'takeover',reason:text('reason',2000)};
     case 'wait':{const milliseconds=a.milliseconds===undefined?1000:Number(a.milliseconds);if(!Number.isFinite(milliseconds)||milliseconds<100||milliseconds>15000)throw Error('Wait must be between 100ms and 15 seconds.');return {type:'wait',milliseconds,target:a.target===undefined?undefined:text('target',500)};}
     case 'coordinate':{if(typeof a.x!=='number'||typeof a.y!=='number'||!Number.isFinite(a.x)||!Number.isFinite(a.y)||a.x<0||a.y<0||a.x>10000||a.y>10000||!['left','right',undefined].includes(a.button as string|undefined))throw Error('Invalid screen position.');return {type:'coordinate',x:a.x,y:a.y,button:a.button as 'left'|'right'|undefined};}
@@ -114,7 +120,7 @@ export function validateAction(raw:unknown,userProvidedUrls:string[]=[]):Browser
   }
 }
 
-interface RuntimeOptions { workspace?: AgentWorkspace; initialState?: MasterState; active?: () => boolean; changed?: () => void; tabBusy?: (id: string) => boolean; slots?: () => number }
+interface RuntimeOptions { workspace?: AgentWorkspace; initialState?: MasterState; active?: () => boolean; changed?: () => void; persist?: () => void; tabBusy?: (id: string) => boolean; slots?: () => number }
 const runningStages: MasterState['stage'][] = ['understanding','creating','working','summarizing','paused'];
 const approvalPreferences=new Store({name:'master-approval'});
 const savedApprovalMode=():ApprovalMode=>{const mode=approvalPreferences.get('mode','auto');return mode==='ask'||mode==='full'?mode:'auto';};
@@ -285,6 +291,7 @@ export class MasterRuntime {
     if(revision!==this.revision)return;
     this.abort=new AbortController();const signal=this.abort.signal;
     this.state.error=undefined;this.state.calls=0;this.state.localReuses=0;this.state.usage=undefined;this.state.estimatedCost=0;this.state.summary=undefined;this.startedAt=0;
+    this.state.creatorRevision = randomUUID();
     this.message('You',text);
     if(attachments.length)this.state.messages=this.state.messages.map((m,i)=>i===this.state.messages.length-1?{...m,attachments}:m);
     this.status('understanding','Master is detailing your goal…');
@@ -379,7 +386,7 @@ export class MasterRuntime {
     if(!selected.length)throw Error('No unfinished Minions were selected.');
     await this.execution;
     this.abort?.abort();this.abort=new AbortController();const revision=++this.revision;
-    for(const m of selected){m.status='waiting';m.activity='Ready to retry from the current page';m.steps=0;m.result='';m.attempts=(m.attempts??0)+1;this.last.delete(m.id);this.feedback.delete(m.id);this.recoveries.delete(m.id);this.completionChecks.delete(m.id);this.manual.delete(m.id);this.workspace.activity(m);}
+    for(const m of selected){m.status='waiting';m.activity='Ready to retry from the current page';m.steps=0;m.result='';m.creatorCheckpoint=undefined;m.attempts=(m.attempts??0)+1;this.last.delete(m.id);this.feedback.delete(m.id);this.recoveries.delete(m.id);this.completionChecks.delete(m.id);this.manual.delete(m.id);this.workspace.activity(m);}
     this.state.error=undefined;this.state.summary=undefined;this.state.streaming=undefined;
     this.message('Master',`Retrying ${selected.length} unfinished assignment${selected.length===1?'':'s'}. Completed findings are kept.`);
     this.status('creating','Preparing to continue your unfinished work…');this.beginRun(revision,this.abort.signal);
@@ -409,7 +416,7 @@ export class MasterRuntime {
   control(action:string):void{
     if(action==='stop'){
       for(const wc of this.live.values())void clearActionPointer(wc);
-      this.abort?.abort();this.revision++;if(this.budgetTimer)clearTimeout(this.budgetTimer);this.state.streaming=undefined;for(const m of this.state.minions)if(m.columnId)this.workspace.stop(m.columnId);for(const resolve of this.approvals.values())resolve(false);this.approvals.clear();this.state.approval=undefined;
+      this.abort?.abort();this.revision++;this.state.creatorRevision=randomUUID();if(this.budgetTimer)clearTimeout(this.budgetTimer);this.state.streaming=undefined;for(const m of this.state.minions)if(m.columnId)this.workspace.stop(m.columnId);for(const resolve of this.approvals.values())resolve(false);this.approvals.clear();this.state.approval=undefined;
       for(const m of this.state.minions)if(!['done','attention'].includes(m.status)){m.status='stopped';m.activity='Stopped';this.workspace.activity(m);}
       this.status('stopped','Stopped. Your tabs and findings are still here.');return;
     }
@@ -605,6 +612,21 @@ export class MasterRuntime {
   }
   private async executeAction(minion:Minion,wc:WebContents,decision:Decision,signal:AbortSignal,page?:PageObservation):Promise<void>{
     await this.checkpoint(minion,signal);
+    if (decision.action.type === 'requestCapability') {
+      const { operation, expectedOutput, downloadIds } = decision.action;
+      const revision = this.state.creatorRevision ??= randomUUID();
+      const report = await createCapabilityCheckpoint({ id: this.state.id, revision }, minion,
+        { operation, expectedOutput, downloadIds }, signal);
+      await this.checkpoint(minion, signal);
+      minion.creatorCheckpoint = report;
+      minion.status = 'attention';
+      minion.activity = 'Waiting for a capability review';
+      this.workspace.activity(minion);
+      this.message('Master', 'I saved a Creator report for Minion ' + minion.number + '. It needs “' + operation + '” to continue.');
+      if (this.options.persist) this.options.persist();
+      else this.store.set('state', this.state);
+      return;
+    }
     if(minion.intent.desktopOnly){await this.actDesktop(minion,decision,signal,page);return;}
     if(minion.intent.workspaceOnly&&!['workspace','task','done'].includes(decision.action.type))throw Error('This assignment only manages Tabinet. Add a browser assignment to operate a website.');
     if(!minion.intent.workspaceOnly)assertSite(wc.getURL(),this.state.policy!);
@@ -901,7 +923,7 @@ export class MasterRuntime {
         for(const worker of compact.workers)Object.assign(worker,{feedback:this.feedback.get(worker.id)});
         const pendingImages=batch.filter(p=>{const visual=this.visuals.get(p.minion.id);return visual&&!visual.sent;}).slice(0,visualSlots);
         const images=[...pendingImages.map(p=>({dataUrl:this.visuals.get(p.minion.id)!.dataUrl,label:`Minion ${p.minion.id}, URL ${p.page.url}. Coordinates use CSS viewport pixels.`})),...referenceImages.map(a=>({dataUrl:a.dataUrl!,label:`User attachment: ${a.name}`}))].slice(0,4);
-        const raw=await this.ask(acting+workflowActing+researchGuidance+viewGuidance+' Each browser Minion owns a Space whose ID equals its worker id. Workspace tabs include spaceId; personal tabs have none. Use {type:"page",tabId:"observed workspace tab id"} to switch between tabs or popups in that same Space; no user focus changes. Global columns/personal tabs require a separate workspaceOnly assignment. For desktopOnly assignments, the page is the selected native Windows application. Use only its exact tabinet-uia selectors for click/type/select; read/capture its actual accessible facts, or takeover for unsupported controls. Never type commands into a terminal, run dialog or code execution interface. Never use browser navigate/view/resize/page/workspace/upload/coordinate/drag on a desktop assignment. Desktop edit values are private and excluded from observations. Do not infer success from a requested action; observe the resulting labels before reporting completion.',{siteRules:{allowedSites:this.state.policy?.allowedSites,blockedSites:this.state.policy?.blockedSites},approvalMode:this.state.policy?.approvalMode,sourceFiles:sourceFiles.map(a=>({name:a.name,text:a.text})),goal:this.state.plan?.explanation,priorResults:(this.state.previousFindings??[]).map(m=>({assignment:m.intent.title,result:m.result,status:m.status,evidence:m.evidence})),kanban:this.boardFor(batch.map(entry=>entry.minion)),workspace:this.workspace.inventory(),groups:this.workspace.groups(),workers:compact.workers,dependencies:batch.map(p=>({id:p.minion.id,results:(p.minion.intent.dependsOn??[]).map(n=>({number:n,result:minions[n-1].result}))})),visualEnabled:this.state.policy!.allowVisual},signal,undefined,images.length?images:undefined) as {decisions?:{ids:string[];action:unknown;activity:string}[]};
+        const raw=await this.ask(acting+workflowActing+researchGuidance+viewGuidance+' Each browser Minion owns a Space whose ID equals its worker id. Workspace tabs include spaceId; personal tabs have none. Use {type:"page",tabId:"observed workspace tab id"} to switch between tabs or popups in that same Space; no user focus changes. Global columns/personal tabs require a separate workspaceOnly assignment. For desktopOnly assignments, the page is the selected native Windows application. Use only its exact tabinet-uia selectors for click/type/select; read/capture its actual accessible facts, or takeover for unsupported controls. Never type commands into a terminal, run dialog or code execution interface. Never use browser navigate/view/resize/page/workspace/upload/coordinate/drag on a desktop assignment. Desktop edit values are private and excluded from observations. Do not infer success from a requested action; observe the resulting labels before reporting completion. If the goal requires a genuinely missing capability, report it for one Minion with {type:"requestCapability",operation:"short name",expectedOutput:"observable output",downloadIds:["completed ids belonging to that Minion"]}. Use an empty list when no downloads are needed. A login, a denied permission, an uncertain external effect, or an ordinary browser interaction is a separate outcome.',{siteRules:{allowedSites:this.state.policy?.allowedSites,blockedSites:this.state.policy?.blockedSites},approvalMode:this.state.policy?.approvalMode,sourceFiles:sourceFiles.map(a=>({name:a.name,text:a.text})),goal:this.state.plan?.explanation,priorResults:(this.state.previousFindings??[]).map(m=>({assignment:m.intent.title,result:m.result,status:m.status,evidence:m.evidence})),kanban:this.boardFor(batch.map(entry=>entry.minion)),workspace:this.workspace.inventory(),groups:this.workspace.groups(),workers:compact.workers,dependencies:batch.map(p=>({id:p.minion.id,results:(p.minion.intent.dependsOn??[]).map(n=>({number:n,result:minions[n-1].result}))})),visualEnabled:this.state.policy!.allowVisual},signal,undefined,images.length?images:undefined) as {decisions?:{ids:string[];action:unknown;activity:string}[]};
         if(!active())return;
         for(const entry of pendingImages){const visual=this.visuals.get(entry.minion.id);if(visual)visual.sent=true;}
         if(!Array.isArray(raw.decisions)||!raw.decisions.length||raw.decisions.length>batch.length)throw Error('Leader needs a clearer next step. Your pages are still open.');
@@ -911,7 +933,7 @@ export class MasterRuntime {
           const action=validateAction(d.action,this.requestedUrls);
           const group=d.ids.map(id=>{const p=batch.find(p=>p.minion.id===id);if(!p||seen.has(id))throw Error('Leader mixed up an assignment.');seen.add(id);return p;});
           if(group.length>1){
-            if(group.some(p=>p.minion.intent.desktopOnly)||['done','page','workspace','drag','coordinate','upload','takeover','captureImage'].includes(action.type))throw Error('This action needs an individual Minion.');
+            if(group.some(p=>p.minion.intent.desktopOnly)||['done','page','workspace','drag','coordinate','upload','takeover','captureImage','requestCapability'].includes(action.type))throw Error('This action needs an individual Minion.');
             this.state.sharedDecisions+=group.length-1;
           }
           return {action,group,activity:d.activity};
@@ -1022,7 +1044,7 @@ export function registerMaster(owner:BrowserWindow):MasterRuntime{
   };
   const create=(initial:MasterState)=>{
     const others=():Minion[]=>[...runtimes.values()].filter(r=>r!==runtime&&runningStages.includes(r.state.stage)).flatMap(r=>r.state.minions);
-    const runtime:MasterRuntime=new MasterRuntime(owner,{workspace,initialState:structuredClone(initial),active:():boolean=>activeId===runtime.state.id,changed,tabBusy:(id:string):boolean=>others().some(m=>m.columnId===id&&!['done','attention','stopped'].includes(m.status)),slots:():number=>{const configured=readSettings().masterConcurrency;return configured===null?Infinity:Math.max(0,(configured??100)-others().filter(m=>['opening','working','asking'].includes(m.status)).length);}});
+    const runtime:MasterRuntime=new MasterRuntime(owner,{workspace,initialState:structuredClone(initial),active:():boolean=>activeId===runtime.state.id,changed,persist,tabBusy:(id:string):boolean=>others().some(m=>m.columnId===id&&!['done','attention','stopped'].includes(m.status)),slots:():number=>{const configured=readSettings().masterConcurrency;return configured===null?Infinity:Math.max(0,(configured??100)-others().filter(m=>['opening','working','asking'].includes(m.status)).length);}});
     runtimes.set(runtime.state.id,runtime);return runtime;
   };
   for(const s of saved.slice(-40))if(s&&typeof s.id==='string'&&Array.isArray(s.minions)&&Array.isArray(s.messages))create(s);
