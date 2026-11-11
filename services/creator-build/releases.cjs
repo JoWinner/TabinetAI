@@ -31,7 +31,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
     const candidate = installation?.candidate;
     if (candidate?.candidateId !== candidateId || !candidate || candidate.packageDigest !== packageDigest
         || candidate.releaseId !== currentRelease()) {
-      throw new Error('Approval must match the current candidate for this installation');
+      throw Object.assign(new Error('Approval must match the current candidate for this installation'), { code: 'RELEASE_CONFLICT' });
     }
     if (installation.approval?.expiresAt > now()) return installation.approval.manifest;
     const expiresAt = now() + 24 * 60 * 60 * 1000;
@@ -49,12 +49,20 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
     const candidate = installation?.candidate;
     if (candidate?.candidateId !== candidateId || !installation?.approval
         || installation.approval.expiresAt <= now() || candidate.releaseId !== currentRelease()) {
-      throw new Error('Private release unavailable');
+      throw Object.assign(new Error('Private release unavailable'), { code: 'RELEASE_UNAVAILABLE' });
     }
     return { manifest: installation.approval.manifest, archive: Buffer.from(candidate.archive) };
   }
 
-  return { register, approve, download };
+  function describe(principal) {
+    const installation = store.get(principal?.installationId);
+    const candidate = installation?.candidate;
+    if (!candidate || candidate.releaseId !== currentRelease()) return undefined;
+    const { candidateId, releaseId, packageDigest } = candidate;
+    return { candidateId, releaseId, packageDigest, approved: Boolean(installation.approval?.expiresAt > now()) };
+  }
+
+  return { register, approve, download, describe };
 }
 
 module.exports = { createReleaseBroker };
