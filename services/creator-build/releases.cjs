@@ -1,0 +1,60 @@
+const { idPattern, platform, releaseIdPattern, signManifest } = require('../../shared/creator/manifest.cjs');
+const { digestPattern, sha256 } = require('./source.cjs');
+
+/**
+ * Single-process release broker for a development pilot. The transport must
+ * authenticate the installation and supply the principal, independently of
+ * request body fields. Supply durable transactional state for hosted delivery.
+ */
+function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store = new Map() }) {
+
+  function register(candidate) {
+    const { installationId, candidateId, releaseId, archive, changeDigests, packageDigest } = candidate;
+    if (candidate.status !== 'ready' || !idPattern.test(installationId) || !idPattern.test(candidateId)
+        || !releaseIdPattern.test(releaseId) || !Buffer.isBuffer(archive) || !archive.length
+        || sha256(archive) !== packageDigest || !Array.isArray(changeDigests)
+        || !changeDigests.every((digest) => digestPattern.test(digest))) {
+      throw new Error('Invalid private build candidate');
+    }
+    const previous = store.get(installationId);
+    if (previous?.candidate?.candidateId === candidateId) throw new Error('Candidate already registered');
+    store.set(installationId, {
+      revision: previous?.revision ?? 0,
+      candidate: { candidateId, releaseId, archive: Buffer.from(archive), packageDigest,
+        changeDigest: sha256(Buffer.from(JSON.stringify(changeDigests))) },
+    });
+  }
+
+  function approve(principal, candidateId, packageDigest) {
+    const installationId = principal?.installationId;
+    const installation = store.get(installationId);
+    const candidate = installation?.candidate;
+    if (candidate?.candidateId !== candidateId || !candidate || candidate.packageDigest !== packageDigest
+        || candidate.releaseId !== currentRelease()) {
+      throw new Error('Approval must match the current candidate for this installation');
+    }
+    if (installation.approval?.expiresAt > now()) return installation.approval.manifest;
+    const expiresAt = now() + 24 * 60 * 60 * 1000;
+    const revision = installation.revision + 1;
+    const manifest = signManifest({
+      version: 1, installationId, releaseId: candidate.releaseId, candidateId, revision, platform,
+      changeDigest: candidate.changeDigest, packageDigest, expiresAt,
+    }, privateKey);
+    store.set(installationId, { ...installation, revision, approval: { expiresAt, manifest } });
+    return manifest;
+  }
+
+  function download(principal, candidateId) {
+    const installation = store.get(principal?.installationId);
+    const candidate = installation?.candidate;
+    if (candidate?.candidateId !== candidateId || !installation?.approval
+        || installation.approval.expiresAt <= now() || candidate.releaseId !== currentRelease()) {
+      throw new Error('Private release unavailable');
+    }
+    return { manifest: installation.approval.manifest, archive: Buffer.from(candidate.archive) };
+  }
+
+  return { register, approve, download };
+}
+
+module.exports = { createReleaseBroker };
