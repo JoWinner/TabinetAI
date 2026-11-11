@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { completionEvidenceKey, verificationStepKey, advanceVerification } from '../electron/master/completion-progress';
+const page=(url:string)=>({url,title:'Demo',text:'Saved server result',facts:[],controls:[{tag:'a',role:'',name:'Documents',selector:'ephemeral-1',href:'https://example.test/documents',inputType:''}]});
+const evidence=[{url:'https://example.test/trip',capturedAt:'old',label:'Receipt',value:'Receipt NS-1'}];
+const digest=completionEvidenceKey(evidence);
+assert.equal(digest,completionEvidenceKey([...evidence,{...evidence[0],capturedAt:'new',label:'Re-read receipt'}]));
+let state={evidenceKey:digest,steps:[] as string[]};
+const trip=page('https://example.test/trip'),documents=page('https://example.test/documents');
+const click:any={type:'click',target:'ephemeral-1'};
+let next=advanceVerification(state,digest,verificationStepKey(trip,click));assert.equal(next.repeated,false);state=next.state;
+next=advanceVerification(state,digest,verificationStepKey(documents,{type:'navigate',url:trip.url}));assert.equal(next.repeated,false);state=next.state;
+const replaced={...trip,controls:[{...trip.controls[0],selector:'ephemeral-2'}]};
+next=advanceVerification(state,digest,verificationStepKey(replaced,{type:'click',target:'ephemeral-2'}));assert.equal(next.repeated,true);
+const newDigest=completionEvidenceKey([...evidence,{...evidence[0],value:'Manifest validated: 12 passengers'}]);
+next=advanceVerification(state,newDigest,verificationStepKey(trip,click));assert.equal(next.repeated,false);
+console.log('PASS: duplicate reads and regenerated selectors cannot hide a verification cycle; new source evidence permits progress');

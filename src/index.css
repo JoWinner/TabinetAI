@@ -1,0 +1,173 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+:root {
+  height: 100%;
+}
+ 
+
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 224 71.4% 4.1%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 71.4% 4.1%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 224 71.4% 4.1%;
+    --primary: 220.9 39.3% 11%;
+    --primary-foreground: 210 20% 98%;
+    --secondary: 220 14.3% 95.9%;
+    --secondary-foreground: 220.9 39.3% 11%;
+    --muted: 220 14.3% 95.9%;
+    --muted-foreground: 220 8.9% 46.1%;
+    --accent: 220 14.3% 95.9%;
+    --accent-foreground: 220.9 39.3% 11%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 20% 98%;
+    --border: 220 13% 91%;
+    --input: 220 13% 91%;
+    --ring: 224 71.4% 4.1%;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 224 71.4% 4.1%;
+    --foreground: 210 20% 98%;
+    --card: 224 71.4% 4.1%;
+    --card-foreground: 210 20% 98%;
+    --popover: 224 71.4% 4.1%;
+    --popover-foreground: 210 20% 98%;
+    --primary: 210 20% 98%;
+    --primary-foreground: 220.9 39.3% 11%;
+    --secondary: 215 27.9% 16.9%;
+    --secondary-foreground: 210 20% 98%;
+    --muted: 215 27.9% 16.9%;
+    --muted-foreground: 217.9 10.6% 64.9%;
+    --accent: 215 27.9% 16.9%;
+    --accent-foreground: 210 20% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 20% 98%;
+    --border: 215 27.9% 16.9%;
+    --input: 215 27.9% 16.9%;
+    --ring: 216 12.2% 83.9%;
+  }
+}
+
+
+ 
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px ;
+}
+
+::-webkit-scrollbar:horizontal {
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 4px; 
+}
+
+::-webkit-scrollbar-thumb {
+  background: #8b99ab88;
+  border-radius: 12px;
+  border: 2px solid transparent; 
+  background-clip: content-box;
+}
+
+.task > ::-webkit-scrollbar-thumb {
+  background: #8b99ab88;
+  border-radius: 12px;
+}
+
+::-webkit-scrollbar-thumb:hover { background: #7c899dbb; }
+
+@media (hover: hover) and (pointer: fine) {
+  [role="menuitem"]:hover, [role="menuitemradio"]:hover, [role="menuitemcheckbox"]:hover, [role="option"][data-highlighted] { background: var(--master-soft, #edf5ff); color: var(--master-ink, #182c48); }
+}
+button:focus-visible, summary:focus-visible, [role="menuitem"]:focus-visible, [role="option"]:focus-visible { outline: 2px solid var(--tabinet-blue, #2585ed); outline-offset: 2px; }
+[role="menu"] { max-height: min(440px, var(--radix-dropdown-menu-content-available-height, 70vh)); overflow-y: auto; overscroll-behavior: contain; }
+[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"] { min-height: 36px; }
+textarea { resize: vertical; }
+
+/* The approved T1 chrome expands the existing guest in place. No portal or
+   alternate webview is used: browsing history, drafts and sessions stay live. */
+:root {
+  --browser-chrome: #091d34;
+  --browser-chrome-surface: #173650;
+  --browser-chrome-active: #24517a;
+  --browser-chrome-ink: #f5f8fc;
+  --browser-chrome-muted: #b6c8dc;
+  --browser-header-height: 60px;
+}
+.tabinet-navbar .tabinet-logo { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 44px; border-radius: 7px; }
+.tabinet-logo img { width: 38px; height: 38px; object-fit: contain; }
+.browser-identity-control { display: inline-flex; align-items: center; flex-shrink: 0; }
+.browser-address-row .browser-identity-control > button { height: 27px; width: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; color: var(--master-muted); }
+.tabinet-navbar.has-page-tabs { height: var(--browser-header-height); display: flex; gap: 14px; padding: 0 18px; background: var(--browser-chrome); color: var(--browser-chrome-ink); border: 0; }
+.expanded-header-tabs { align-self: stretch; display: flex; flex: 1; align-items: flex-end; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.workspace-header-tab, .expanded-page-tab { display: flex; flex-shrink: 0; align-items: center; height: 44px; background: var(--browser-chrome-surface); border-radius: 9px 9px 0 0; color: var(--browser-chrome-ink); font-size: 13px; }
+.workspace-header-tab { gap: 10px; padding: 0 16px; }
+.expanded-page-tab { max-width: 250px; }
+.expanded-header-tabs .is-active { background: var(--browser-chrome-active); box-shadow: inset 0 -3px var(--tabinet-blue); }
+.expanded-page-select { display: flex; align-items: center; gap: 9px; height: 100%; padding: 0 8px 0 15px; min-width: 0; }
+.expanded-page-select > svg { flex-shrink: 0; }
+.expanded-page-select > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.expanded-page-close { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 36px; border-radius: 5px; margin-right: 3px; }
+.tabinet-navbar.has-page-tabs .tabbed-master-toolbar { flex: 0 0 auto; width: auto; gap: 5px; }
+.tabbed-master-toolbar .master-toolbar-status, .tabbed-master-toolbar .master-toolbar-review { display: none; }
+.tabinet-navbar.has-page-tabs .tabinet-master-toggle { padding: 4px; width: 36px; height: 36px; justify-content: center; border-radius: 6px; }
+.tabinet-navbar.has-page-tabs .tabinet-master-toggle .master-mark { display: inline-flex; width: 28px; height: 28px; color: var(--browser-chrome-ink); background: transparent; }
+.tabinet-navbar.has-page-tabs .needs-reply .tabinet-master-toggle { background: var(--browser-chrome-active); box-shadow: inset 0 -3px var(--tabinet-blue); }
+.tabinet-navbar.has-page-tabs .tabinet-nav-actions { gap: 6px; flex-shrink: 0; }
+.tabinet-navbar.has-page-tabs .tabinet-icon-button { color: var(--browser-chrome-ink); border: 0; background: transparent; }
+.tabinet-navbar.has-page-tabs .tabinet-new-column { color: var(--browser-chrome-ink); border-color: var(--browser-chrome-surface); }
+.browser-workspace.has-expanded-page .browser-group-toolbar,
+.browser-workspace.has-expanded-page .browser-pane-size,
+.browser-workspace.has-expanded-page .browser-add-first { visibility: hidden; }
+.browser-workspace .browser-pane.is-expanded { position: fixed; inset: var(--browser-header-height) 0 0; width: 100vw; height: calc(100dvh - var(--browser-header-height)); max-height: none; border: 0; border-radius: 0; z-index: 21; visibility: visible; outline: none; scroll-margin: 0; }
+.browser-pane.is-expanded .browser-tab-heading { display: none; }
+.browser-pane.is-expanded .browser-address-row { height: 58px; padding: 8px 16px; gap: 10px; background: var(--browser-chrome); border: 0; color: var(--browser-chrome-ink); }
+.browser-pane.is-expanded .browser-address-row > button { width: 34px; height: 36px; color: var(--browser-chrome-ink); border-radius: 5px; }
+.browser-pane.is-expanded .browser-address-row > button svg { width: 21px; height: 21px; }
+.browser-pane.is-expanded .browser-address-row form { height: 36px; padding: 0 12px; background: var(--browser-chrome-surface); border: 1px solid var(--browser-chrome-muted); border-radius: 6px; }
+.browser-pane.is-expanded .browser-address-row form:focus-within { border-color: var(--tabinet-blue); outline: 1px solid var(--tabinet-blue); }
+.browser-pane.is-expanded .browser-address-row form input { font-size: 14px; color: var(--browser-chrome-ink); }
+.browser-pane.is-expanded .browser-address-row form input::placeholder { color: var(--browser-chrome-muted); }
+.browser-pane.is-expanded .browser-identity-control { display: none; }
+.browser-pane.is-expanded .browser-webview { visibility: visible; }
+body:has(.has-expanded-page) { overflow: hidden; }
+@media (hover: hover) and (pointer: fine) {
+  .expanded-page-close:hover, .tabinet-navbar.has-page-tabs .tabinet-icon-button:hover,
+  .tabinet-navbar.has-page-tabs .tabinet-master-toggle:hover,
+  .browser-pane.is-expanded .browser-address-row > button:hover { background: var(--browser-chrome-active); color: var(--browser-chrome-ink); }
+}
+@media (max-width: 900px) {
+  .tabinet-navbar.has-page-tabs { gap: 6px; padding: 0 8px; }
+  .tabinet-navbar.has-page-tabs .tabinet-nav-actions { gap: 2px; }
+  .workspace-header-tab { padding: 0 10px; }
+  .expanded-page-tab { max-width: 200px; }
+  .browser-pane.is-expanded .browser-address-row { padding-inline: 8px; gap: 3px; }
+}
+@media (max-width: 540px) {
+  .tabinet-navbar.has-page-tabs .tabinet-logo { flex-basis: 30px; width: 30px; }
+  .tabinet-navbar.has-page-tabs .tabinet-logo img { width: 29px; height: 29px; }
+  .workspace-header-tab > span { display: none; }
+  .tabinet-navbar.has-page-tabs .tabinet-icon-button { width: 29px; }
+  .tabinet-navbar.has-page-tabs .tabbed-master-toolbar > .tabinet-icon-button { display: none; }
+  .expanded-page-tab { max-width: 170px; }
+  .expanded-page-select { padding-left: 9px; }
+}

@@ -1,0 +1,11 @@
+const { buildSync } = require('esbuild');
+const { spawn } = require('node:child_process');
+const { mkdirSync } = require('node:fs');
+const path = require('node:path');
+const profile = path.resolve('output/live-browser-profile');
+mkdirSync(profile, { recursive: true });
+const output = path.resolve('dist-electron/live-browser-goal.cjs');
+buildSync({ entryPoints: ['scripts/live-browser-goal.ts'], bundle: true, platform: 'node', target: 'node18', external: ['electron'], outfile: output, logLevel: 'warning' });
+const env = { ...process.env, TABINET_PROFILE: profile }; delete env.ELECTRON_RUN_AS_NODE;
+const child = spawn(require('electron'), [output], { env, stdio: 'inherit', windowsHide: true });
+child.on('exit', code => process.exit(code ?? 1));

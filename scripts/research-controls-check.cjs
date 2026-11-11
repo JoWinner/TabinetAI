@@ -1,0 +1,10 @@
+const {buildSync}=require('esbuild');
+const {spawn}=require('node:child_process');
+const {mkdtempSync,rmSync}=require('node:fs');
+const path=require('node:path');
+const root=require('node:os').tmpdir(),profile=mkdtempSync(path.join(root,'tabinet-research-controls-'));
+const output=path.join(profile,'check.cjs');
+buildSync({entryPoints:['scripts/research-controls-check.ts'],bundle:true,platform:'node',target:'node18',external:['electron'],outfile:output,logLevel:'warning'});
+const env={...process.env,TABINET_PROFILE:profile};delete env.ELECTRON_RUN_AS_NODE;
+const child=spawn(require('electron'),[output,...process.argv.slice(2)],{env,stdio:'inherit',windowsHide:true});
+child.on('exit',code=>{if(path.dirname(profile)===path.resolve(root)&&path.basename(profile).startsWith('tabinet-research-controls-'))rmSync(profile,{recursive:true,force:true,maxRetries:3,retryDelay:200});process.exit(code??1);});

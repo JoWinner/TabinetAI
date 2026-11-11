@@ -1,0 +1,149 @@
+{
+  "name": "tabinet",
+  "private": true,
+  "author": "Jo Winner",
+  "version": "2.0.0-alpha.2",
+  "description": "Tabinet \u2014 give Master a goal and let Minions work across your browser tabs",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "format": "prettier --write .",
+    "dev": "vite",
+    "watch-tailwind": "npx tailwindcss -i ./src/index.css -o ./dist/output.css --watch",
+    "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+    "start": "electron .",
+    "postinstall": "electron-builder install-app-deps",
+    "build": "npm run typecheck && vite build && electron-builder",
+    "build:win": "npm run typecheck && vite build && electron-builder --win",
+    "build:mac": "npm run typecheck && vite build && electron-builder --mac",
+    "build:linux": "npm run typecheck && vite build && electron-builder --linux",
+    "package": "electron-builder",
+    "build:app": "npm run typecheck && vite build",
+    "smoke": "node scripts/smoke.cjs",
+    "package:win": "npm run build:app && electron-builder --win --dir --publish never",
+    "check:master": "node scripts/master-check.cjs",
+    "check:controls": "node scripts/controls-check.cjs",
+    "check:product": "node scripts/product-check.cjs",
+    "check:browser": "node scripts/browser-core-check.cjs",
+    "check:provider": "node scripts/provider-check.cjs",
+    "check:workspace": "node scripts/workspace-check.cjs",
+    "check:desktop": "node scripts/desktop-product-check.cjs",
+    "check:spaces": "node scripts/spaces-check.cjs",
+    "check:artifacts": "node scripts/artifact-check.cjs",
+    "check:composer": "node scripts/composer-artifact-check.cjs",
+    "check:composer-ui": "node scripts/composer-ui-check.cjs",
+    "check:expanded-tabs": "node scripts/expanded-tabs-check.cjs"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.1.0",
+    "@dnd-kit/sortable": "^8.0.0",
+    "@headlessui/react": "^1.7.18",
+    "@pdf-lib/fontkit": "^1.1.1",
+    "@radix-ui/react-avatar": "^1.0.4",
+    "@radix-ui/react-dialog": "^1.0.5",
+    "@radix-ui/react-dropdown-menu": "^2.0.6",
+    "@radix-ui/react-label": "^2.0.2",
+    "@radix-ui/react-select": "^2.0.0",
+    "@radix-ui/react-separator": "^1.0.3",
+    "@radix-ui/react-slot": "^1.0.2",
+    "@radix-ui/react-switch": "^1.0.3",
+    "@radix-ui/react-toast": "^1.1.5",
+    "class-variance-authority": "^0.7.0",
+    "clsx": "^2.1.0",
+    "docx": "^9.15.2",
+    "electron-log": "^5.2.0",
+    "electron-store": "^8.1.0",
+    "electron-updater": "^6.3.9",
+    "lucide-react": "^0.367.0",
+    "mammoth": "^1.11.0",
+    "pdf-lib": "^1.17.1",
+    "pdf-parse": "^1.1.1",
+    "pdfjs-dist": "4.10.38",
+    "re-resizable": "^6.9.11",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.16.0",
+    "tailwind-merge": "^2.2.2",
+    "tailwindcss-animate": "^1.0.7",
+    "uuid": "^9.0.1",
+    "zustand": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.7",
+    "@types/react": "^18.2.21",
+    "@types/react-dom": "^18.2.7",
+    "@types/uuid": "^10.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.6.0",
+    "@typescript-eslint/parser": "^6.6.0",
+    "@vitejs/plugin-react": "^4.0.4",
+    "autoprefixer": "^10.4.19",
+    "electron": "^26.1.0",
+    "electron-builder": "^24.6.4",
+    "eslint": "^8.48.0",
+    "eslint-plugin-react-hooks": "^4.6.0",
+    "eslint-plugin-react-refresh": "^0.4.3",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.3",
+    "typescript": "^5.6.2",
+    "vite": "^4.4.9",
+    "vite-plugin-electron": "^0.14.0",
+    "vite-plugin-electron-renderer": "^0.14.5"
+  },
+  "build": {
+    "appId": "com.jowinner.tabinet.lab",
+    "productName": "Tabinet",
+    "copyright": "Copyright \u00c2\u00a9 2024 Tabinet",
+    "asar": true,
+    "directories": {
+      "output": "release/${version}"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/main.js",
+      "dist-electron/preload.js"
+    ],
+    "compression": "maximum",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-Windows-${version}-Setup.${ext}",
+      "icon": "build/icon.ico",
+      "compression": "maximum",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "${productName}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeader": "build/icon.ico"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "artifactName": "${productName}-Mac-${version}-Installer.${ext}",
+      "icon": "build/icon.icns"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "artifactName": "${productName}-Linux-${version}.${ext}",
+      "icon": "build/icon.png"
+    },
+    "publish": null,
+    "electronDist": "node_modules/electron/dist"
+  }
+}
