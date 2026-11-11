@@ -37,7 +37,7 @@ function createWindow() {
     minWidth: 860,
     minHeight: 620,
     center: true,
-    title: app.isPackaged ? "Tabinet" : "Tabinet · Development",
+    title: app.isPackaged ? "TabinetAI" : "TabinetAI · Development",
     icon: path.join(
       __dirname,
       "../build",

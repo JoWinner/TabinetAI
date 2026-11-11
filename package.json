@@ -91,8 +91,8 @@
     "vite-plugin-electron-renderer": "^0.14.5"
   },
   "build": {
-    "appId": "com.jowinner.tabinet.lab",
-    "productName": "Tabinet",
+    "appId": "com.jowinner.tabinetai",
+    "productName": "TabinetAI",
     "copyright": "Copyright \u00c2\u00a9 2024 Tabinet",
     "asar": true,
     "directories": {
