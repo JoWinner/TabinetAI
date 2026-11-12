@@ -36,7 +36,7 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
     ...(job.reason ? { reason: job.reason } : {}),
   };
 
-  function submit(installationId, input) {
+  function enqueue(installationId, input, rebuild) {
     if (!input || typeof input.operation !== 'string' || !input.operation.trim() || input.operation.length > 240
         || typeof input.expectedOutput !== 'string' || !input.expectedOutput.trim() || input.expectedOutput.length > 2000) {
       throw invalidRequest('Describe the requested capability and expected result.');
@@ -44,7 +44,7 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
     const id = input.requestId;
     const file = jobFile(installationId, id);
     const request = { operation: input.operation, expectedOutput: input.expectedOutput };
-    const requestDigest = sha256(JSON.stringify(request));
+    const requestDigest = sha256(JSON.stringify({ request, rebuild }));
     const saved = read(file);
     if (saved && saved.requestDigest !== requestDigest) throw invalidRequest('This report already has a different request.');
     if (saved && (active.has(file) || ['ready', 'blocked'].includes(saved.status))) return publicJob(saved);
@@ -61,8 +61,16 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
     const job = previous.then(async () => {
       const release = await currentRelease();
       if (!release) { update('blocked', { reason: 'unknown-release' }); return; }
-      const patches = path.join(directory, 'patches');
       const approved = broker.approvedChanges(installationId);
+      if (rebuild && (release.id !== rebuild.releaseId || JSON.stringify(approved) !== JSON.stringify(rebuild.changes))) {
+        update('blocked', { reason: 'official-release-or-personal-changes-changed' });
+        return;
+      }
+      if (rebuild && broker.describe({ installationId })) {
+        update('blocked', { reason: 'candidate-already-available' });
+        return;
+      }
+      const patches = path.join(directory, 'patches');
       const candidate = await buildPersonal({
         request: { installationId, releaseId: release.id, changeDigests: approved },
         officialMirror, workRoot: path.join(base, 'worker'), resolveRelease: (id) => id === release.id ? release : undefined,
@@ -71,7 +79,8 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
           catch (error) { if (error.code !== 'ENOENT') throw error; return undefined; }
         },
         allowedFiles, packageCandidate,
-        authorChange: ({ checkout }) => {
+        review: rebuild ? { title: 'Carry forward your personal changes', summary: request.expectedOutput } : undefined,
+        authorChange: rebuild ? undefined : ({ checkout }) => {
           update('authoring');
           return createScopedPatch({ checkout, allowedFiles, author, request });
         },
@@ -96,8 +105,26 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
     return queued;
   }
 
+  function submit(installationId, input) {
+    if (typeof input?.requestId === 'string' && input.requestId.startsWith('rebase-')) throw invalidRequest('Invalid Creator report ID.');
+    return enqueue(installationId, input);
+  }
+
+  async function rebuildApproved(installationId) {
+    const release = await currentRelease();
+    const changes = broker.approvedChanges(installationId);
+    if (!release || !changes.length || broker.approvedReleaseId(installationId) === release.id
+        || broker.describe({ installationId })) return undefined;
+    const rebuild = { releaseId: release.id, changes };
+    const requestId = 'rebase-' + sha256(JSON.stringify(rebuild));
+    return enqueue(installationId, {
+      requestId, operation: 'Carry forward approved personal changes',
+      expectedOutput: 'Carry ' + changes.length + ' approved changes forward onto official release ' + release.id + '.',
+    }, rebuild);
+  }
+
   return {
-    submit,
+    submit, rebuildApproved,
     get: (installationId, id) => {
       const file = jobFile(installationId, id);
       const saved = read(file);

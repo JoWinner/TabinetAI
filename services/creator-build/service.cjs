@@ -1,5 +1,5 @@
 const { createPrivateKey } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { readFileSync, watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { createCreatorJobs } = require('./creator-jobs.cjs');
 const { createDeliveryServer } = require('./delivery.cjs');
@@ -36,7 +36,16 @@ function createCreatorService({ root, officialMirror, releaseRecord, privateKey,
     root: path.join(root, 'jobs'), officialMirror, currentRelease, broker, allowedFiles, author,
     packageCandidate: packageInIsolatedRunner,
   });
-  return createDeliveryServer({ broker, enrollments, jobs });
+  const server = createDeliveryServer({ broker, enrollments, jobs });
+  const queueRebuilds = () => {
+    void Promise.allSettled(enrollments.map(({ installationId }) => jobs.rebuildApproved(installationId)));
+  };
+  server.once('listening', () => {
+    queueRebuilds();
+    watchFile(releaseRecord, { persistent: false, interval: 3000 }, queueRebuilds);
+  });
+  server.once('close', () => unwatchFile(releaseRecord, queueRebuilds));
+  return server;
 }
 
 if (require.main === module) {

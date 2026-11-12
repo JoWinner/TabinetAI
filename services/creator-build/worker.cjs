@@ -44,7 +44,7 @@ async function buildPersonal({
     const result = await packageCandidate({ checkout, release, installationId });
     const archive = Buffer.isBuffer(result) ? result : result?.archive;
     const verifiedReview = draft ? normalizeReview({ title: draft.title, summary: draft.summary, checks: result?.checks })
-      : review && normalizeReview(review);
+      : review && normalizeReview({ ...review, checks: review.checks ?? result?.checks });
     if (!Buffer.isBuffer(archive) || !archive.length) throw new Error('Candidate archive is empty');
     const generatedDigest = draft && sha256(draft.patch);
     if (draft) await savePatch(generatedDigest, draft.patch);

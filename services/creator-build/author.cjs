@@ -3,13 +3,14 @@ const path = require('node:path');
 const { git } = require('./source.cjs');
 
 async function createScopedPatch({ checkout, allowedFiles, author, request }) {
+  const sourceRoot = await realpath(checkout);
   const files = await Promise.all(allowedFiles.map(async (name) => {
     if (typeof name !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(name)
         || name.split('/').some((part) => part === '.' || part === '..' || part.toLowerCase() === '.git')) {
       throw new Error('Invalid source scope');
     }
-    const absolute = path.join(checkout, name);
-    if (!(await lstat(absolute)).isFile() || await realpath(absolute) !== absolute) {
+    const absolute = path.join(sourceRoot, name);
+    if (!(await lstat(absolute)).isFile() || path.relative(absolute, await realpath(absolute)) !== '') {
       throw new Error('The scoped source must be an ordinary file inside the checkout');
     }
     return { path: name, content: await readFile(absolute, 'utf8') };
@@ -36,7 +37,7 @@ async function createScopedPatch({ checkout, allowedFiles, author, request }) {
     updated.set(edit.path, source.slice(0, first) + edit.after + source.slice(first + edit.before.length));
     changed.add(edit.path);
   }
-  for (const name of changed) await writeFile(path.join(checkout, name), updated.get(name), 'utf8');
+  for (const name of changed) await writeFile(path.join(sourceRoot, name), updated.get(name), 'utf8');
   const paths = [...changed];
   const patch = Buffer.from(git(checkout, ['diff', '--binary', '--', ...paths]));
   git(checkout, ['restore', '--worktree', '--', ...paths]);

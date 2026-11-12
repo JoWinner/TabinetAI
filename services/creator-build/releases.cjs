@@ -27,6 +27,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
     store.set(installationId, {
       revision: previous?.revision ?? 0,
       approvedChanges: previous?.approvedChanges ?? [],
+      approvedReleaseId: previous?.approvedReleaseId,
       candidate: { candidateId, releaseId, archive: Buffer.from(archive), packageDigest, review, changeDigests: [...changeDigests],
         changeDigest: sha256(Buffer.from(JSON.stringify(changeDigests))) },
     });
@@ -48,7 +49,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
       changeDigest: candidate.changeDigest, packageDigest, expiresAt,
       ...(candidate.review ? { reviewDigest: reviewDigest(candidate.review) } : {}),
     }, privateKey);
-    store.set(installationId, { ...installation, revision, approvedChanges: candidate.changeDigests ?? [], approval: { expiresAt, manifest } });
+    store.set(installationId, { ...installation, revision, approvedChanges: candidate.changeDigests ?? [], approvedReleaseId: candidate.releaseId, approval: { expiresAt, manifest } });
     return manifest;
   }
 
@@ -72,6 +73,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
   }
 
   return { register, approve, download, describe,
+    approvedReleaseId: (installationId) => store.get(installationId)?.approvedReleaseId,
     approvedChanges: (installationId) => [...(store.get(installationId)?.approvedChanges ?? [])] };
 }
 
