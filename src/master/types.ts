@@ -1,3 +1,5 @@
+import type { CreatorReportEnd } from '../creator/types';
+
 export type DeviceView = 'desktop' | 'laptop' | 'tablet' | 'mobile';
 export interface Attachment { id: string; name: string; size: number; mime: string; text?: string; dataUrl?: string }
 export interface GeneratedArtifact { id: string; name: string; format: string; mime: string; size: number; createdAt: string; previousId?: string }
@@ -34,12 +36,16 @@ export interface CapabilityCheckpoint {
   columnId?: string; steps: number; request: CapabilityRequest; inputs: { id: string; digest: string }[];
   effect: 'none' | 'unknown';
 }
+export interface SavedCreatorReport {
+  checkpoint: CapabilityCheckpoint; goalTitle: string; minionNumber: number;
+  closedAt?: string; closeReason?: CreatorReportEnd;
+}
 export type MinionStatus = 'waiting' | 'opening' | 'working' | 'asking' | 'manual' | 'done' | 'attention' | 'stopped';
 export interface VerificationProgress { candidate:string; reason:string; reviewedAt:string; evidenceKey:string; steps:string[]; recheck?:boolean }
 export interface Minion { id: string; number: number; intent: Intent; columnId?: string; status: MinionStatus; activity: string; result: string; steps: number; visited: string[]; evidence?: SourceEvidence[]; receipts?:ActionReceipt[]; browserProgress?:BrowserProgress; attempts?: number; downloads?: BrowserDownload[]; uploads?: BrowserUpload[]; verification?: VerificationProgress; creatorCheckpoint?: CapabilityCheckpoint }
 export type MasterStage = 'idle' | 'understanding' | 'clarifying' | 'approval' | 'creating' | 'working' | 'summarizing' | 'paused' | 'finished' | 'attention' | 'stopped';
 export interface Approval { id: string; minionId: string; description: string; sensitive?: boolean }
-export interface MasterState { id: string; creatorRevision?: string; stage: MasterStage; messages: MasterMessage[]; plan?: MasterPlan; minions: Minion[]; previousFindings?: Minion[]; activity: string; calls: number; sharedDecisions: number; localReuses?: number; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens: number }; approval?: Approval; connection: string; error?: string; streaming?: string; summary?: string; updatedAt?: string; limits?: RunLimits; limitsVersion?: number; policy?: BrowserPolicy; estimatedCost?: number; goals?: GoalSummary[] }
+export interface MasterState { id: string; creatorRevision?: string; creatorReports?: SavedCreatorReport[]; stage: MasterStage; messages: MasterMessage[]; plan?: MasterPlan; minions: Minion[]; previousFindings?: Minion[]; activity: string; calls: number; sharedDecisions: number; localReuses?: number; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens: number }; approval?: Approval; connection: string; error?: string; streaming?: string; summary?: string; updatedAt?: string; limits?: RunLimits; limitsVersion?: number; policy?: BrowserPolicy; estimatedCost?: number; goals?: GoalSummary[] }
 export type BrowserAction =
   | { type: 'capture'; fields: { label: string; selector: string; attribute?: 'text' | 'href' | 'content' }[]; finish: boolean }
   | { type: 'navigate'; url: string }

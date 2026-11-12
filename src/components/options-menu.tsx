@@ -1,4 +1,4 @@
-import { EllipsisVertical, HistoryIcon } from "lucide-react";
+import { EllipsisVertical, HistoryIcon, Wrench } from "lucide-react";
 
 import {
   DropdownMenu,
@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+import { toast } from '@/components/ui/use-toast';
 import useModal from "@/hooks/use-modal";
 import { reloadApp } from "@/data/IPCMessages";
 
@@ -38,6 +39,11 @@ export function OptionsMenu() {
           >
             <p>History</p>
             <HistoryIcon className="w-5 h-5 ml-1" />
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => {
+            void window.creatorBrowser.openYard().catch(() => toast({ title: 'Creator’s Yard could not open', variant: 'destructive' }));
+          }}>
+            <Wrench className="w-4 h-4 mr-2" aria-hidden="true" /> Creator’s Yard
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />

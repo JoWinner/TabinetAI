@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, ClipboardList, Clock3, FileText, GitPullRequest } from 'lucide-react';
+import type { CreatorLogEntry, CreatorReport, CreatorYardSnapshot } from './types';
+
+const sections = [
+  { id: 'proposals', label: 'Proposals', Icon: GitPullRequest },
+  { id: 'reports', label: 'Reports', Icon: ClipboardList },
+  { id: 'logs', label: 'Activity log', Icon: Clock3 },
+] as const;
+
+type Section = typeof sections[number]['id'];
+
+const eventLabels: Record<CreatorLogEntry['kind'], string> = {
+  reported: 'Leader reported a missing capability',
+  'goal-revised': 'The goal was revised',
+  'goal-stopped': 'The goal was stopped',
+  'minion-retried': 'The Minion was retried',
+};
+
+const statusLabels: Record<CreatorReport['state'], string> = {
+  reported: 'Reported',
+  'needs-verification': 'Needs verification',
+  closed: 'Closed',
+};
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function EventTime({ at }: { at: string }) {
+  return <time dateTime={at}>{dateFormat.format(new Date(at))}</time>;
+}
+
+function Timeline({ report }: { report: CreatorReport }) {
+  return (
+    <ol className="yard-timeline" aria-label="Report timeline">
+      {report.events.map((event) => (
+        <li key={event.kind} data-event={event.kind}>
+          <EventTime at={event.at} />
+          <strong>{eventLabels[event.kind]}</strong>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ReportDetail({ report }: { report: CreatorReport }) {
+  const [error, setError] = useState('');
+  return (
+    <article className="yard-detail" aria-label="Report detail">
+      <header className="yard-detail-heading">
+        <p className="yard-overline"><FileText size={15} aria-hidden="true" /> Capability report</p>
+        <h2>{report.operation}</h2>
+        <p className="yard-context">{report.goalTitle} <span aria-hidden="true">·</span> Minion {report.minionNumber}</p>
+      </header>
+
+      <dl className="yard-facts">
+        <div><dt>Status</dt><dd className="yard-status" data-state={report.state}>{statusLabels[report.state]}</dd></div>
+        <div><dt>Saved inputs</dt><dd>{report.fileCount} {report.fileCount === 1 ? 'file' : 'files'}</dd></div>
+      </dl>
+      {report.state === 'needs-verification' && (
+        <p className="yard-notice">Verify the outcome of the previous external action before this work can continue.</p>
+      )}
+
+      <section className="yard-block">
+        <h3>Expected result</h3>
+        <p>{report.expectedOutput}</p>
+      </section>
+
+      <section className="yard-block">
+        <h3>Activity</h3>
+        <Timeline report={report} />
+      </section>
+
+      <footer className="yard-detail-footer">
+        {error && <p role="alert">{error}</p>}
+        <button className="yard-primary" onClick={() => {
+          setError('');
+          void window.creatorYard.goToGoal(report.id).catch(() => setError('The originating goal could not open.'));
+        }}>Go to goal <ArrowUpRight size={16} aria-hidden="true" /></button>
+      </footer>
+    </article>
+  );
+}
+
+function ActivityLog({ reports, select }: { reports: CreatorReport[]; select: (id: string) => void }) {
+  const events = reports.flatMap((report) => report.events.map((event) => ({ event, report })))
+    .sort((a, b) => b.event.at.localeCompare(a.event.at));
+  return (
+    <section className="yard-log" aria-labelledby="yard-log-title">
+      <header><h2 id="yard-log-title">Activity log</h2><p>Events from Creator reports across your goals.</p></header>
+      {events.length ? (
+        <ol className="yard-timeline yard-global-timeline">
+          {events.map(({ event, report }) => (
+            <li key={report.id + ':' + event.kind} data-event={event.kind}>
+              <EventTime at={event.at} />
+              <strong>{eventLabels[event.kind]}</strong>
+              <button className="yard-link" onClick={() => select(report.id)}>
+                {report.operation} <ArrowRight size={15} aria-hidden="true" />
+              </button>
+              <span className="yard-context">{report.goalTitle} · Minion {report.minionNumber}</span>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="yard-empty-note">Events will appear when Leader saves a Creator report.</p>}
+    </section>
+  );
+}
+
+export default function CreatorYard() {
+  const [section, setSection] = useState<Section>('proposals');
+  const [reports, setReports] = useState<CreatorReport[]>();
+  const [selectedId, setSelectedId] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const lastSelection = useRef(0);
+
+  useEffect(() => {
+    const api = window.creatorYard;
+    if (!api) { setFailed(true); return; }
+    let active = true;
+    let receivedUpdate = false;
+    const apply = (snapshot: CreatorYardSnapshot) => {
+      if (!active) return;
+      setFailed(false);
+      setReports(snapshot.reports);
+      if (snapshot.selectedReportId && snapshot.selectionVersion > lastSelection.current) {
+        lastSelection.current = snapshot.selectionVersion;
+        setSelectedId(snapshot.selectedReportId);
+        setSection('reports');
+      }
+    };
+    const unsubscribe = api.onChange((snapshot) => {
+      receivedUpdate = true;
+      apply(snapshot);
+    });
+    void api.snapshot().then((snapshot) => {
+      if (!receivedUpdate) apply(snapshot);
+    }).catch(() => { if (active && !receivedUpdate) setFailed(true); });
+    return () => { active = false; unsubscribe(); };
+  }, [attempt]);
+
+  const selected = reports?.find((report) => report.id === selectedId) ?? reports?.[0];
+  const select = (id: string) => { setSelectedId(id); setSection('reports'); };
+
+  return (
+    <div className="yard">
+      <header className="yard-masthead">
+        <span className="yard-brand">TabinetAI</span>
+        <h1>Creator’s Yard</h1>
+      </header>
+      <nav className="yard-nav" aria-label="Creator’s Yard sections">
+        {sections.map(({ id, label, Icon }) => (
+          <button key={id} aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>
+            <Icon size={17} aria-hidden="true" /> {label}
+          </button>
+        ))}
+      </nav>
+
+      {failed ? <main className="yard-empty"><h2>Creator’s Yard could not load</h2><button className="yard-primary" onClick={() => setAttempt((value) => value + 1)}>Try again</button></main>
+        : !reports ? <main className="yard-empty" aria-busy="true"><p role="status">Loading Creator’s Yard…</p></main>
+        : section === 'logs' ? <main className="yard-main"><ActivityLog reports={reports} select={select} /></main>
+        : section === 'reports' && selected ? (
+          <main className="yard-main yard-split">
+            <aside className="yard-rail" aria-labelledby="yard-reports-title">
+              <div className="yard-rail-heading"><h2 id="yard-reports-title">Reports</h2></div>
+              <ul className="yard-reports">
+                {reports.map((report) => (
+                  <li key={report.id}>
+                    <button aria-current={report.id === selected.id ? 'true' : undefined} onClick={() => select(report.id)}>
+                      <strong>{report.operation}</strong>
+                      <span>{report.goalTitle}</span>
+                      <small className="yard-status" data-state={report.state}>{statusLabels[report.state]}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+            <ReportDetail key={selected.id} report={selected} />
+          </main>
+        ) : (
+          <main className="yard-main yard-split">
+            <aside className="yard-rail"><div className="yard-rail-heading">
+              <h2>{section === 'proposals' ? 'Proposals' : 'Reports'}</h2>
+              <p>{section === 'proposals' ? 'Personal updates for your installation.' : 'Missing capabilities reported by Leader.'}</p>
+            </div></aside>
+            <div className="yard-empty yard-empty-pane">
+              {section === 'proposals' ? <GitPullRequest size={30} aria-hidden="true" /> : <ClipboardList size={30} aria-hidden="true" />}
+              <h2>{section === 'proposals' ? 'No proposals ready for review' : 'No reports yet'}</h2>
+              <p>{section === 'proposals'
+                ? 'Connect the personal release service to review update candidates here.'
+                : 'When a Minion needs a capability TabinetAI is missing, Leader’s report will appear here.'}</p>
+              {section === 'proposals' && reports.length > 0 && (
+                <button className="yard-link" onClick={() => setSection('reports')}>View reports <ArrowRight size={16} aria-hidden="true" /></button>
+              )}
+            </div>
+          </main>
+        )}
+    </div>
+  );
+}

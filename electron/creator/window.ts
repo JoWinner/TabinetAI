@@ -1,0 +1,100 @@
+import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import path from 'node:path';
+import type { CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
+
+interface YardOptions {
+  getReports: () => CreatorReport[];
+  openGoal: (reportId: string) => void;
+}
+
+export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal }: YardOptions) {
+  let yard: BrowserWindow | undefined;
+  let selectedReportId: string | undefined;
+  let lastSnapshot = '';
+  let selectionVersion = 0;
+
+  function snapshot(): CreatorYardSnapshot {
+    return { reports: getReports(), selectedReportId, selectionVersion };
+  }
+
+  function changed() {
+    if (!yard || yard.isDestroyed() || yard.webContents.isLoadingMainFrame()) return;
+    const next = snapshot();
+    const serialized = JSON.stringify(next);
+    if (serialized !== lastSnapshot) {
+      lastSnapshot = serialized;
+      yard.webContents.send('creator-yard:change', next);
+    }
+  }
+
+  function checkSender(event: IpcMainInvokeEvent, window: BrowserWindow | undefined) {
+    if (!window || window.isDestroyed() || event.sender !== window.webContents
+        || event.senderFrame !== window.webContents.mainFrame) {
+      throw new Error('Untrusted Creator’s Yard request.');
+    }
+  }
+
+  async function open(event: IpcMainInvokeEvent, reportId?: unknown) {
+    checkSender(event, owner);
+    selectedReportId = typeof reportId === 'string' && getReports().some((report) => report.id === reportId)
+      ? reportId : undefined;
+    selectionVersion++;
+    if (yard && !yard.isDestroyed()) {
+      if (yard.isMinimized()) yard.restore();
+      yard.show();
+      yard.focus();
+      changed();
+      return;
+    }
+
+    const window = new BrowserWindow({
+      title: 'TabinetAI · Creator’s Yard',
+      width: 1360, height: 900, minWidth: 560, minHeight: 480,
+      show: false, backgroundColor: '#f6f8fc',
+      webPreferences: {
+        preload: path.join(__dirname, 'creator-preload.js'),
+        sandbox: true, contextIsolation: true, nodeIntegration: false,
+      },
+    });
+    yard = window;
+    lastSnapshot = '';
+    window.setMenu(null);
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.webContents.on('will-navigate', (navigation) => navigation.preventDefault());
+    window.once('ready-to-show', () => { if (!window.isDestroyed()) window.show(); });
+    window.on('closed', () => { if (yard === window) yard = undefined; });
+
+    try {
+      const devUrl = process.env.VITE_DEV_SERVER_URL;
+      if (devUrl) await window.loadURL(new URL('creator-yard.html', devUrl).href);
+      else await window.loadFile(path.join(__dirname, '../dist/creator-yard.html'));
+      changed();
+    } catch {
+      if (!window.isDestroyed()) window.destroy();
+      throw new Error('Creator’s Yard could not open.');
+    }
+  }
+
+  ipcMain.handle('creator-yard:open', open);
+  ipcMain.handle('creator-yard:snapshot', (event) => {
+    checkSender(event, yard);
+    return snapshot();
+  });
+  ipcMain.handle('creator-yard:go-to-goal', (event, reportId: unknown) => {
+    checkSender(event, yard);
+    if (typeof reportId !== 'string' || !getReports().some((report) => report.id === reportId)) {
+      throw new Error('That Creator report is unavailable.');
+    }
+    openGoal(reportId);
+    if (owner.isMinimized()) owner.restore();
+    owner.show();
+    owner.focus();
+  });
+
+  owner.once('closed', () => {
+    for (const channel of ['open', 'snapshot', 'go-to-goal']) ipcMain.removeHandler('creator-yard:' + channel);
+    if (yard && !yard.isDestroyed()) yard.destroy();
+  });
+
+  return { changed };
+}

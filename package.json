@@ -101,7 +101,8 @@
     "files": [
       "dist/**/*",
       "dist-electron/main.js",
-      "dist-electron/preload.js"
+      "dist-electron/preload.js",
+      "dist-electron/creator-preload.js"
     ],
     "compression": "maximum",
     "win": {

@@ -16,6 +16,8 @@ import * as desktop from './desktop';
 import { prepareSpace, spacePartition } from './spaces';
 import { exportGoal } from './export';
 import { createCapabilityCheckpoint } from './checkpoints';
+import { closeCreatorReports, creatorReports, saveCreatorReport } from '../creator/reports';
+import { registerCreatorYard } from '../creator/window';
 import { ArtifactStore } from './artifacts';
 import mammoth from 'mammoth';
 import { capturePage, compactWorkers, ReadRecipes } from './recipes';
@@ -291,6 +293,7 @@ export class MasterRuntime {
     if(revision!==this.revision)return;
     this.abort=new AbortController();const signal=this.abort.signal;
     this.state.error=undefined;this.state.calls=0;this.state.localReuses=0;this.state.usage=undefined;this.state.estimatedCost=0;this.state.summary=undefined;this.startedAt=0;
+    closeCreatorReports(this.state, 'goal-revised');
     this.state.creatorRevision = randomUUID();
     this.message('You',text);
     if(attachments.length)this.state.messages=this.state.messages.map((m,i)=>i===this.state.messages.length-1?{...m,attachments}:m);
@@ -386,6 +389,7 @@ export class MasterRuntime {
     if(!selected.length)throw Error('No unfinished Minions were selected.');
     await this.execution;
     this.abort?.abort();this.abort=new AbortController();const revision=++this.revision;
+    closeCreatorReports(this.state, 'minion-retried', new Set(selected.map((minion) => minion.id)));
     for(const m of selected){m.status='waiting';m.activity='Ready to retry from the current page';m.steps=0;m.result='';m.creatorCheckpoint=undefined;m.attempts=(m.attempts??0)+1;this.last.delete(m.id);this.feedback.delete(m.id);this.recoveries.delete(m.id);this.completionChecks.delete(m.id);this.manual.delete(m.id);this.workspace.activity(m);}
     this.state.error=undefined;this.state.summary=undefined;this.state.streaming=undefined;
     this.message('Master',`Retrying ${selected.length} unfinished assignment${selected.length===1?'':'s'}. Completed findings are kept.`);
@@ -416,6 +420,7 @@ export class MasterRuntime {
   control(action:string):void{
     if(action==='stop'){
       for(const wc of this.live.values())void clearActionPointer(wc);
+      closeCreatorReports(this.state, 'goal-stopped');
       this.abort?.abort();this.revision++;this.state.creatorRevision=randomUUID();if(this.budgetTimer)clearTimeout(this.budgetTimer);this.state.streaming=undefined;for(const m of this.state.minions)if(m.columnId)this.workspace.stop(m.columnId);for(const resolve of this.approvals.values())resolve(false);this.approvals.clear();this.state.approval=undefined;
       for(const m of this.state.minions)if(!['done','attention'].includes(m.status)){m.status='stopped';m.activity='Stopped';this.workspace.activity(m);}
       this.status('stopped','Stopped. Your tabs and findings are still here.');return;
@@ -619,6 +624,7 @@ export class MasterRuntime {
         { operation, expectedOutput, downloadIds }, signal);
       await this.checkpoint(minion, signal);
       minion.creatorCheckpoint = report;
+      saveCreatorReport(this.state, minion.number, report);
       minion.status = 'attention';
       minion.activity = 'Waiting for a capability review';
       this.workspace.activity(minion);
@@ -1040,6 +1046,7 @@ export function registerMaster(owner:BrowserWindow):MasterRuntime{
   const changed=()=>{
     if(closed)return;
     if(!owner.isDestroyed())owner.webContents.send('master:update',{goals:summaries()});
+    yard.changed();
     if(!timer)timer=setTimeout(persist,1000);
   };
   const create=(initial:MasterState)=>{
@@ -1065,6 +1072,16 @@ export function registerMaster(owner:BrowserWindow):MasterRuntime{
     if(!owner.isDestroyed())owner.webContents.send('master:update',{plan:undefined,streaming:undefined,summary:undefined,approval:undefined,error:undefined,usage:undefined,estimatedCost:undefined,...state,goals:summaries()});
     current().workspace.flush();workspace.notify('board');changed();
   };
+  const yard = registerCreatorYard(owner, {
+    getReports: () => creatorReports([...runtimes.values()].map((runtime) => runtime.state)),
+    openGoal: (reportId) => {
+      const runtime = [...runtimes.values()].find(({ state }) =>
+        state.creatorReports?.some((entry) => entry.checkpoint.id === reportId)
+        || state.minions.some((minion) => minion.creatorCheckpoint?.id === reportId));
+      if (!runtime) throw new Error('That goal is unavailable.');
+      select(runtime.state.id);
+    },
+  });
   const canRun=()=>{
     if(!runningStages.includes(current().state.stage)&&[...runtimes.values()].filter(r=>runningStages.includes(r.state.stage)).length>=2)throw Error('Two goals are already active. Stop one before starting another.');
     if(current().state.plan?.intents.some(i=>i.desktopOnly))for(const r of runtimes.values())if(r!==current()&&runningStages.includes(r.state.stage)&&r.state.policy?.desktopWindow===current().state.policy?.desktopWindow&&r.state.minions.some(m=>m.intent.desktopOnly&&!['done','attention','stopped'].includes(m.status)))throw Error('Another active goal is using this desktop window. Stop it before continuing.');

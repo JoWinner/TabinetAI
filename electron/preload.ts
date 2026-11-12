@@ -52,6 +52,9 @@ const master: MasterAPI = {
   },
 };
 contextBridge.exposeInMainWorld('master', master);
+contextBridge.exposeInMainWorld('creatorBrowser', {
+  openYard: (reportId?: string) => ipcRenderer.invoke('creator-yard:open', reportId),
+});
 
 const missionCall = (method: string, ...args: unknown[]) => ipcRenderer.invoke(`missions:${method}`, ...args);
 const missions: MissionAPI = {
