@@ -10,9 +10,39 @@ const labels: Record<CreatorJobStatus['status'], string> = {
   interrupted: 'The build service restarted',
 };
 
+const buildStages: Record<NonNullable<CreatorJobStatus['stage']>, string> = {
+  'starting-sandbox': 'Starting Windows Sandbox',
+  packaging: 'Packaging the candidate in Windows Sandbox',
+  verifying: 'Running independent acceptance checks',
+};
+
+const blockedReasons: Record<string, string> = {
+  'windows-sandbox-unavailable': 'Enable Windows Sandbox and open it from Start to finish setting it up.',
+  'windows-sandbox-start-failed': 'Windows Sandbox could not start. Close any other sandbox session before retrying.',
+  'build-inputs-unpinned': 'This official release has no matching pinned build inputs.',
+  'build-seed-unavailable': 'The pinned Windows build seed is missing or its checksum changed.',
+  'sandbox-packaging-failed': 'The Windows runner failed while preparing or packaging the candidate.',
+  'acceptance-check-failed': 'The candidate failed an independent acceptance check.',
+  'sandbox-result-invalid': 'The runner returned an invalid package or checksum.',
+  'sandbox-build-interrupted': 'The runner stopped responding before it returned a result.',
+  'patch-conflict-or-policy': 'A personal patch conflicts with the official base or falls outside its editable scope.',
+  'creator-edit-rejected': 'The model could not produce a valid edit within the approved scope.',
+  'official-release-changed': 'The official base changed during the build. Retry against the current release.',
+};
+
+export function buildStatusLabel(job: CreatorJobStatus) {
+  return job.status === 'checking' && job.stage ? buildStages[job.stage] : labels[job.status];
+}
+
+export function buildFailureLabel(job: CreatorJobStatus) {
+  return job.status === 'blocked' && job.reason ? blockedReasons[job.reason] : undefined;
+}
+
 export default function PrivateBuildReport({ report, showProposals }: { report: CreatorReport; showProposals: () => void }) {
   const [job, setJob] = useState<CreatorJobStatus | null>();
   const [submitting, setSubmitting] = useState(false);
+  const [transferring, setTransferring] = useState(false);
+  const [transferNotice, setTransferNotice] = useState('');
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
 
@@ -49,21 +79,45 @@ export default function PrivateBuildReport({ report, showProposals }: { report: 
     }
   }
 
+  async function transfer() {
+    setTransferring(true);
+    setError('');
+    setTransferNotice('');
+    try {
+      await window.creatorYard.transferToBuild(report.id);
+      setTransferNotice('Checkpoint opened in the personal version. Review it in Creator’s Yard and choose Resume Minion.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message.split("': ").at(-1)! : 'The checkpoint could not be transferred.');
+    } finally {
+      setTransferring(false);
+    }
+  }
+
   if (job === undefined && !error) return null;
   return (
     <section className="yard-block">
       <h3>Private app build</h3>
-      {job && <p role="status">{labels[job.status]}</p>}
+      {job && <p role="status">{buildStatusLabel(job)}</p>}
+      {job && buildFailureLabel(job) && <p>{buildFailureLabel(job)}</p>}
       {error && <p role="alert">{error}</p>}
       {job === null && report.state === 'reported' && (
         <p>The request sends the operation and expected result to the private build service. Saved files stay in TabinetAI.</p>
       )}
-      {(job === null || job?.status === 'interrupted') && report.state === 'reported' && (
+      {(job === null || job?.status === 'interrupted' || job?.status === 'blocked') && report.state === 'reported' && (
         <button className="yard-link yard-refresh" disabled={submitting} onClick={() => void request()}>
-          {submitting ? 'Submitting…' : job?.status === 'interrupted' ? 'Continue private build' : 'Request private build'}
+          {submitting ? 'Submitting…' : job ? 'Retry private build' : 'Request private build'}
         </button>
       )}
-      {job?.status === 'ready' && <button className="yard-link yard-refresh" onClick={showProposals}>View current proposal</button>}
+      {job?.status === 'ready' && <>
+        <button className="yard-link yard-refresh" onClick={showProposals}>View current proposal</button>
+        {report.state === 'reported' && report.fileCount === 1 && report.operation.trim().toLowerCase() === 'count nonblank lines' && <>
+          <p>Transfer sends this goal and its verified text download to the active personal version.</p>
+          <button className="yard-link yard-refresh" disabled={transferring} onClick={() => void transfer()}>
+            {transferring ? 'Opening checkpoint…' : 'Open active version with checkpoint'}
+          </button>
+        </>}
+      </>}
+      {transferNotice && <p role="status">{transferNotice}</p>}
       {error && <button className="yard-link yard-refresh" onClick={() => setRefresh((value) => value + 1)}>Refresh build status</button>}
     </section>
   );

@@ -6,6 +6,7 @@ const { createDeliveryServer } = require('./delivery.cjs');
 const { createFileReleaseStore } = require('./jobs.cjs');
 const { createCompatiblePatchAuthor } = require('./model-author.cjs');
 const { createReleaseBroker } = require('./releases.cjs');
+const { createSandboxPackager } = require('./sandbox.cjs');
 
 /**
  * Start in a trusted coordinator. The supplied packaging adapter must transfer
@@ -13,11 +14,12 @@ const { createReleaseBroker } = require('./releases.cjs');
  * or its signing and model credentials.
  */
 function createCreatorService({ root, officialMirror, releaseRecord, privateKey, enrollments,
-  allowedFiles, author, packageInIsolatedRunner }) {
+  allowedFiles, author, packageInIsolatedRunner, sandbox }) {
+  const packageCandidate = packageInIsolatedRunner ?? (sandbox && createSandboxPackager(sandbox));
   if (![root, officialMirror, releaseRecord].every((file) => typeof file === 'string' && path.isAbsolute(file))
       || privateKey?.type !== 'private' || privateKey.asymmetricKeyType !== 'ed25519'
       || !Array.isArray(allowedFiles) || !allowedFiles.length || !Array.isArray(enrollments) || !enrollments.length
-      || typeof author !== 'function' || typeof packageInIsolatedRunner !== 'function') {
+      || typeof author !== 'function' || typeof packageCandidate !== 'function') {
     throw new Error('Creator service needs an official mirror, enrollment, signing key, and isolated packaging adapter.');
   }
   function currentRelease() {
@@ -34,7 +36,7 @@ function createCreatorService({ root, officialMirror, releaseRecord, privateKey,
   });
   const jobs = createCreatorJobs({
     root: path.join(root, 'jobs'), officialMirror, currentRelease, broker, allowedFiles, author,
-    packageCandidate: packageInIsolatedRunner,
+    packageCandidate,
   });
   const server = createDeliveryServer({ broker, enrollments, jobs });
   const queueRebuilds = () => {

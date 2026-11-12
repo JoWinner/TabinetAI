@@ -15,6 +15,7 @@ function createReleaseClient({ origin, token, installationId, publicKey }) {
   }
   const endpoint = new URL('/v1/personal-release', base).href;
   const jobEndpoint = new URL('/v1/creator-job', base).href;
+  const rebuildEndpoint = new URL('/v1/personal-rebuild', base).href;
   const auth = { authorization: 'Bearer ' + token };
   const valid = (value, pattern) => typeof value === 'string' && pattern.test(value);
 
@@ -110,7 +111,10 @@ function createReleaseClient({ origin, token, installationId, publicKey }) {
         || typeof job.updatedAt !== 'string' || !Number.isFinite(Date.parse(job.updatedAt))) {
       throw new Error('The release service returned an invalid Creator job.');
     }
-    return { id, status: job.status, updatedAt: job.updatedAt };
+    const stage = ['starting-sandbox', 'packaging', 'verifying'].includes(job.stage) ? job.stage : undefined;
+    const reason = typeof job.reason === 'string' && /^[a-z-]{1,80}$/.test(job.reason) ? job.reason : undefined;
+    const candidateId = valid(job.candidateId, idPattern) ? job.candidateId : undefined;
+    return { id, status: job.status, updatedAt: job.updatedAt, stage, reason, candidateId };
   }
 
   async function getJob(id) {
@@ -121,12 +125,20 @@ function createReleaseClient({ origin, token, installationId, publicKey }) {
   async function requestJob(report) {
     if (!valid(report.id, idPattern)) throw new Error('Invalid Creator report ID.');
     const job = validateJob(await request('', { requestId: report.id, operation: report.operation,
-      expectedOutput: report.expectedOutput }, false, jobEndpoint), report.id);
+      expectedOutput: report.expectedOutput, retry: true }, false, jobEndpoint), report.id);
     if (!job) throw new Error('The build service did not accept the report.');
     return job;
   }
 
-  return { get, approve, approvedManifest, downloadArchive, verifyApproval: checkManifest, getJob, requestJob };
+  async function rebuildJob(retry) {
+    const job = await request('', retry === undefined ? undefined : { repair: retry === 'repair' }, false, rebuildEndpoint);
+    if (job !== null && (!valid(job.id, idPattern) || !job.id.startsWith('rebase-'))) {
+      throw new Error('The service returned an invalid rebuild job.');
+    }
+    return validateJob(job, job?.id);
+  }
+
+  return { get, approve, approvedManifest, downloadArchive, verifyApproval: checkManifest, getJob, requestJob, rebuildJob };
 }
 
 function releaseClientFromEnvironment(env = process.env) {

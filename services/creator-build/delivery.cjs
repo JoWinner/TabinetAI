@@ -49,6 +49,14 @@ function createDeliveryServer({ broker, enrollments, jobs }) {
 
     try {
       const pathname = new URL(request.url, 'http://localhost').pathname;
+      if (jobs && pathname === '/v1/personal-rebuild') {
+        if (request.method === 'GET') return json(200, await jobs.rebuildStatus(principal.installationId) ?? null);
+        if (request.method === 'POST') {
+          const { repair } = await readBody(request, 1024);
+          const operation = repair === true ? jobs.repairApproved : jobs.rebuildApproved;
+          return json(202, await operation(principal.installationId, true) ?? null);
+        }
+      }
       if (jobs && request.method === 'POST' && pathname === '/v1/creator-job') {
         return json(202, jobs.submit(principal.installationId, await readBody(request, 16_384)));
       }

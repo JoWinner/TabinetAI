@@ -64,13 +64,16 @@ export async function verifyCapabilityCheckpoint(
 }
 
 export async function readCapabilityInputs(
-  checkpoint: CapabilityCheckpoint, goal: GoalIdentity, minion: CheckpointMinion, signal: AbortSignal,
+  checkpoint: CapabilityCheckpoint, goal: GoalIdentity, minion: CheckpointMinion, signal: AbortSignal, maxBytes = Infinity,
 ): Promise<Buffer[]> {
   validateCheckpoint(checkpoint, goal, minion);
   return Promise.all(checkpoint.inputs.map(async ({ id, digest }) => {
     const file = inputPath(minion, id);
-    if (!(await lstat(file)).isFile()) throw new Error('The saved input is not a regular file.');
+    const info = await lstat(file);
+    if (!info.isFile()) throw new Error('The saved input is not a regular file.');
+    if (info.size > maxBytes) throw new Error('The saved input exceeds the capability size limit.');
     const bytes = await readFile(file, { signal });
+    if (bytes.length > maxBytes) throw new Error('The saved input exceeds the capability size limit.');
     if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('A saved input has changed.');
     return bytes;
   }));

@@ -57,6 +57,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+      - name: Verify packaged personal capability with a fixture patch
+        run: node scripts/creator-personal-windows-smoke.cjs
 
   electron-smoke:
     runs-on: ubuntu-22.04

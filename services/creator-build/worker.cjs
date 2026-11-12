@@ -9,7 +9,7 @@ const { applyPrivatePatch, checkoutOfficial, digestPattern, sha256 } = require('
  * The installation ID must already come from authentication at the job boundary.
  */
 async function buildPersonal({
-  request, officialMirror, workRoot, resolveRelease, loadPatch, allowedFiles, packageCandidate, review, authorChange, savePatch, onChecking,
+  request, officialMirror, workRoot, resolveRelease, loadPatch, allowedFiles, packageCandidate, review, authorChange, savePatch, onChecking, onProgress,
 }) {
   const { installationId, releaseId, changeDigests } = request;
   if (typeof installationId !== 'string' || !installationId || typeof releaseId !== 'string'
@@ -41,7 +41,7 @@ async function buildPersonal({
     if (draft) applyPrivatePatch(checkout, draft.patch, allowed);
     stage = 'candidate-check-failed';
     onChecking?.();
-    const result = await packageCandidate({ checkout, release, installationId });
+    const result = await packageCandidate({ checkout, release, installationId, onProgress });
     const archive = Buffer.isBuffer(result) ? result : result?.archive;
     const verifiedReview = draft ? normalizeReview({ title: draft.title, summary: draft.summary, checks: result?.checks })
       : review && normalizeReview({ ...review, checks: review.checks ?? result?.checks });
@@ -59,8 +59,9 @@ async function buildPersonal({
       archive: Buffer.from(archive),
       ...(verifiedReview ? { review: verifiedReview } : {}),
     };
-  } catch {
-    return { status: 'blocked', reason: stage };
+  } catch (error) {
+    return { status: 'blocked', reason: stage === 'candidate-check-failed' && error.creatorRunnerFailure
+      ? error.creatorRunnerFailure : stage };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

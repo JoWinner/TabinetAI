@@ -1,11 +1,16 @@
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
+import { createPublicKey } from 'node:crypto';
 import path from 'node:path';
 import { releaseClientFromEnvironment } from './release-client.cjs';
 import { createPackageStaging } from '../../tools/personal-launcher/staging.cjs';
 import { openSandboxTrial, sandboxAvailable } from '../../tools/personal-launcher/windows-sandbox.cjs';
+import { createManagedInstallation } from '../../tools/personal-launcher/managed.cjs';
+import { createSandboxLauncher } from '../../tools/personal-launcher/sandbox-managed.cjs';
 import { validateHandoff, type GoalHandoff } from './handoff';
 import { checkpointProtectionAvailable, checkpointSizeLimit, protectCheckpoint } from './checkpoint-protection';
+import { creatorPilotClient, creatorPilotError, creatorPilotManagedConfig } from './pilot';
+import { sealSandboxHandoff } from './sandbox-handoff';
 import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
 import type { MasterState } from '../../src/master/types';
 
@@ -26,6 +31,25 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
   let selectedReportId: string | undefined;
   let lastSnapshot = '';
   let selectionVersion = 0;
+  const stagingRoot = path.join(app.getPath('userData'), 'personal-releases');
+  let managed: ReturnType<typeof loadManagedLauncher> | undefined;
+
+  function getManagedLauncher() {
+    return managed ??= loadManagedLauncher();
+  }
+
+  async function loadManagedLauncher() {
+    const config = creatorPilotManagedConfig();
+    if (!config) return;
+    const sandbox = createSandboxLauncher(config);
+    const launcher = createManagedInstallation({
+      ...config, staging: stagingRoot, publicKey: createPublicKey(await readFile(config.publicKeyFile)),
+      probe: sandbox.probe, open: sandbox.open,
+    });
+    return { launcher, sandbox, status: async () => ({
+      ...await launcher.status(), available: sandbox.available(), isOpen: await sandbox.isOpen(),
+    }) };
+  }
 
   function snapshot(): CreatorYardSnapshot {
     return { reports: getReports(), selectedReportId, selectionVersion, handoffAvailable: handoffAvailable() };
@@ -100,14 +124,19 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
     if (!report) throw new Error('That Creator report is unavailable.');
     return report;
   }
+  function releaseClient() {
+    const error = creatorPilotError();
+    if (error) throw new Error(error);
+    return creatorPilotClient() ?? releaseClientFromEnvironment();
+  }
   ipcMain.handle('creator-yard:get-private-job', (event, reportId: unknown) => {
     checkSender(event, yard);
-    return releaseClientFromEnvironment()?.getJob(reportForJob(reportId).id);
+    return releaseClient()?.getJob(reportForJob(reportId).id);
   });
   ipcMain.handle('creator-yard:request-private-build', (event, reportId: unknown) => {
     checkSender(event, yard);
     const report = reportForJob(reportId);
-    const client = releaseClientFromEnvironment();
+    const client = releaseClient();
     if (!client || report.state !== 'reported' || report.localProposal) {
       throw new Error('This report cannot request a private build.');
     }
@@ -115,19 +144,74 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
   });
   ipcMain.handle('creator-yard:get-proposal', (event) => {
     checkSender(event, yard);
-    return releaseClientFromEnvironment()?.get();
+    return releaseClient()?.get();
+  });
+  ipcMain.handle('creator-yard:rebuild-job', (event, action: unknown) => {
+    checkSender(event, yard);
+    if (action !== undefined && action !== 'retry' && action !== 'repair') throw new Error('Invalid rebuild action.');
+    return releaseClient()?.rebuildJob(action);
   });
   ipcMain.handle('creator-yard:approve-proposal', (event, proposal: CreatorProposal) => {
     checkSender(event, yard);
-    const client = releaseClientFromEnvironment();
+    const client = releaseClient();
     if (!client) throw new Error('The personal release service is unavailable.');
     return client.approve(proposal);
   });
   function packageStaging() {
-    const client = releaseClientFromEnvironment();
+    const client = releaseClient();
     if (!client) throw new Error('The personal release service is unavailable.');
-    return createPackageStaging({ root: path.join(app.getPath('userData'), 'personal-releases'), client });
+    return createPackageStaging({ root: stagingRoot, client });
   }
+  ipcMain.handle('creator-yard:managed-status', async (event) => {
+    checkSender(event, yard);
+    return (await getManagedLauncher())?.status();
+  });
+  async function useManagedLauncher(event: IpcMainInvokeEvent) {
+    checkSender(event, yard);
+    const installation = await getManagedLauncher();
+    if (!installation || !(await installation.status()).available) {
+      throw new Error('Windows Sandbox must be enabled for the personal launcher.');
+    }
+    return installation;
+  }
+  ipcMain.handle('creator-yard:activate-build', async (event, proposal: CreatorProposal) => {
+    const installation = await useManagedLauncher(event);
+    const staged = await packageStaging().stage(proposal);
+    await installation.launcher.activate(staged.candidateId, staged.digest);
+    return installation.status();
+  });
+  ipcMain.handle('creator-yard:launch-build', async (event) => {
+    const installation = await useManagedLauncher(event);
+    await installation.launcher.launch();
+    return installation.status();
+  });
+  ipcMain.handle('creator-yard:close-build', async (event) => {
+    const installation = await useManagedLauncher(event);
+    await installation.sandbox.close();
+    return installation.status();
+  });
+  ipcMain.handle('creator-yard:transfer-to-build', async (event, reportId: unknown) => {
+    const installation = await useManagedLauncher(event);
+    const report = reportForJob(reportId);
+    const active = (await installation.status()).active;
+    const client = releaseClient();
+    const job = await client?.getJob(report.id);
+    const current = active && job?.candidateId !== active.id ? await client?.get() : undefined;
+    const verifiedRebuild = current?.approved && current.candidateId === active?.id && current.packageDigest === active.digest
+      && current.review.checks.includes('Packaged capability counted nonblank lines in mixed-ending UTF-8 text');
+    if (!options.exportCheckpoint || report.state !== 'reported' || !active
+        || job?.status !== 'ready' || (job.candidateId !== active.id && !verifiedRebuild)) {
+      throw new Error('Activate the verified build for this report first.');
+    }
+    const handoff = await sealSandboxHandoff(await options.exportCheckpoint(report.id), active.id);
+    if (reportForJob(report.id).state !== 'reported') throw new Error('The goal changed before transfer.');
+    await installation.launcher.launch(handoff);
+  });
+  ipcMain.handle('creator-yard:rollback-build', async (event) => {
+    const installation = await useManagedLauncher(event);
+    await installation.launcher.rollback();
+    return installation.status();
+  });
   ipcMain.handle('creator-yard:stage-proposal', async (event, proposal: CreatorProposal) => {
     checkSender(event, yard);
     await packageStaging().stage(proposal);
@@ -199,7 +283,7 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint', 'managed-status', 'activate-build', 'launch-build', 'close-build', 'rollback-build', 'transfer-to-build', 'rebuild-job']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

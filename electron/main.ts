@@ -7,6 +7,10 @@ import electronStore from "electron-store";
 import { registerIPCHandlers } from "./IPC/IPCHandlers";
 import { registerMissions } from "./mission/runtime";
 import { registerMaster } from './master/runtime';
+import { runPersonalLineCount } from './creator/personal-text';
+import { startCreatorPilot } from './creator/pilot';
+import { importSandboxHandoff } from './creator/sandbox-handoff';
+import type { MasterState } from '../src/master/types';
 
 // import Store from "electron-store";
 
@@ -35,8 +39,12 @@ const probeNonce = process.env.TABINETAI_BOOT_PROBE_NONCE;
 const bootProbe = app.isPackaged && !!probeFile && path.isAbsolute(probeFile)
   && !!probeNonce && /^[a-f0-9]{64}$/.test(probeNonce);
 if (bootProbe) app.disableHardwareAcceleration();
+const launchMarker = process.env.TABINETAI_CREATOR_LAUNCH_FILE;
+const launchNonce = process.env.TABINETAI_CREATOR_LAUNCH_NONCE;
+const managedLaunch = app.isPackaged && process.env.TABINETAI_MANAGED_INSTANCE === '1'
+  && launchMarker === 'C:\\TabinetLaunchResult\\ready' && !!launchNonce && /^[a-f0-9]{64}$/.test(launchNonce);
 
-function createWindow() {
+function createWindow(transferredGoal?: MasterState) {
   win = new BrowserWindow({
     show: !bootProbe,
     width: 1380,
@@ -67,7 +75,11 @@ function createWindow() {
 
   protectAppNavigation(win.webContents);
   registerMissions(win);
-  const master = registerMaster(win);
+  const master = registerMaster(win, transferredGoal);
+  if (managedLaunch) win.once('ready-to-show', () => {
+    try { writeFileSync(launchMarker, launchNonce, { flag: 'wx', flush: true }); }
+    catch (error) { console.error('Could not report isolated launch readiness:', error); }
+  });
   if (bootProbe) {
     win.webContents.once('render-process-gone', () => app.exit(1));
     const contents = win.webContents;
@@ -80,7 +92,9 @@ function createWindow() {
           + 'watch.observe(root, { childList: true }); setTimeout(() => { watch.disconnect(); resolve(false); }, 5000); })',
         );
         if (!mounted) throw new Error('The browser workspace did not render.');
-        writeFileSync(probeFile, probeNonce, { flag: 'wx', flush: true });
+        const sample = process.env.TABINETAI_CREATOR_PROBE_TEXT;
+        const result = sample === undefined ? probeNonce : probeNonce + ':' + runPersonalLineCount(Buffer.from(sample));
+        writeFileSync(probeFile, result, { flag: 'wx', flush: true });
         app.quit();
       } catch (error) {
         console.error('Could not report personal build readiness:', error);
@@ -209,12 +223,21 @@ const managedInstance = process.env.TABINETAI_MANAGED_INSTANCE === '1';
 if (managedInstance && !app.requestSingleInstanceLock()) app.quit();
 else app
   .whenReady()
-  .then(() => {
+  .then(async () => {
     try {
+      if (!bootProbe && !await startCreatorPilot()) return;
       registerIPCHandlers();
-      createWindow();
+      createWindow(await importSandboxHandoff((id) => {
+        const goals = new electronStore({ name: 'master-goals-v1' }).get('goals', []) as MasterState[];
+        if (goals.some(goal => goal.id === id)) throw new Error('Open the active version to continue the goal already there.');
+        if (goals.length >= 40) throw new Error('Remove an older goal before transferring a checkpoint.');
+      }));
     } catch (error) {
       console.error("Error during app initialization:", error);
+      if (managedLaunch) {
+        try { writeFileSync(launchMarker, 'failed', { flag: 'wx', flush: true }); }
+        catch { /* The launcher times out if the result mapping is unavailable. */ }
+      }
       app.quit();
     }
   })

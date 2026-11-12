@@ -85,13 +85,14 @@ function createManagedInstallation({ root, staging, installationId, publicKey, n
     });
   }
 
-  async function launch() {
+  async function launch(handoff) {
     const { active } = await readState();
     if (!active) throw new Error('No personal build is active');
+    if (handoff && handoff.buildId !== active.id) throw new Error('The active version changed before transfer.');
     if (!await verifyRetained(active)) throw new Error('The selected package digest does not match');
     const profile = path.join(base, 'profiles', buildName(active.id, active.digest));
     await mkdir(profile, { recursive: true, mode: 0o700 });
-    return open({ build: active, archive: archiveFor(active), profile });
+    return open({ build: active, archive: archiveFor(active), profile, handoff });
   }
 
   return { activate, rollback: policy.rollback, status: readState, launch };

@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Check, GitPullRequest, RefreshCw } from 'lucide-react';
-import type { CreatorProposal } from './types';
+import { buildFailureLabel, buildStatusLabel } from './PrivateBuildReport';
+import type { CreatorJobStatus, CreatorProposal, ManagedBuild, ManagedStatus } from './types';
+
+function versionLabel(build: ManagedBuild) {
+  return 'Personal revision ' + build.revision + (build.releaseId ? ' · ' + build.releaseId : '');
+}
 
 export default function Proposals() {
   const [proposal, setProposal] = useState<CreatorProposal | null>();
@@ -8,12 +13,36 @@ export default function Proposals() {
   const [attempt, setAttempt] = useState(0);
   const [approving, setApproving] = useState(false);
   const [staged, setStaged] = useState<{ sandboxAvailable: boolean }>();
-  const [busyAction, setBusyAction] = useState<'stage' | 'trial'>();
+  const [busyAction, setBusyAction] = useState<'stage' | 'trial' | 'activate' | 'launch' | 'close' | 'rollback'>();
   const [trialRequested, setTrialRequested] = useState(false);
+  const [managed, setManaged] = useState<ManagedStatus>();
+  const [rebuild, setRebuild] = useState<CreatorJobStatus | null>();
+  const [retrying, setRetrying] = useState(false);
+  const [versionNotice, setVersionNotice] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function loadRebuild() {
+      try {
+        const job = await window.creatorYard.rebuildJob();
+        if (!active) return;
+        setRebuild(job);
+        if (job && ['queued', 'authoring', 'checking'].includes(job.status)) {
+          timer = setTimeout(() => void loadRebuild(), 2000);
+        } else if (job?.status === 'ready') {
+          const result = await window.creatorYard.getProposal();
+          if (active) setProposal(result);
+        }
+      } catch {
+        if (active) setVersionNotice('Could not check the status of the official update.');
+      }
+    }
+    void loadRebuild();
+    void window.creatorYard.managedStatus().then((status) => {
+      if (active) setManaged(status);
+    }).catch(() => { if (active) setVersionNotice('The personal launcher status could not be read.'); });
     void window.creatorYard.getProposal().then((result) => {
       if (!active) return;
       setProposal(result);
@@ -21,7 +50,7 @@ export default function Proposals() {
     }).catch(() => {
       if (active) setState('failed');
     });
-    return () => { active = false; };
+    return () => { active = false; clearTimeout(timer); };
   }, [attempt]);
 
   const refresh = () => {
@@ -69,6 +98,43 @@ export default function Proposals() {
     }
   }
 
+  async function useVersion(action: 'activate' | 'launch' | 'close' | 'rollback', current?: CreatorProposal) {
+    setBusyAction(action);
+    setVersionNotice('');
+    setError('');
+    try {
+      const api = window.creatorYard;
+      let status: ManagedStatus;
+      if (action === 'activate' && current) status = await api.activateBuild(current);
+      else if (action === 'rollback') status = await api.rollbackBuild();
+      else if (action === 'close') status = await api.closeBuild();
+      else status = await api.launchBuild();
+      setManaged(status);
+      if (action === 'close') setVersionNotice('Closed the personal version.');
+      else if (action === 'launch') setVersionNotice('Opened the personal version in Windows Sandbox.');
+      else if (action === 'rollback') setVersionNotice('Selected the previous verified build and its profile.');
+      else setVersionNotice('The verified personal build is active.');
+    } catch (failure) {
+      setVersionNotice(failure instanceof Error ? failure.message.split("': ").at(-1)!
+        : 'The personal launcher could not complete the request.');
+    } finally {
+      setBusyAction(undefined);
+    }
+  }
+
+  async function retryRebuild(action: 'retry' | 'repair') {
+    setRetrying(true);
+    setVersionNotice('');
+    try {
+      setRebuild(await window.creatorYard.rebuildJob(action));
+      setAttempt(current => current + 1);
+    } catch {
+      setVersionNotice('Creator could not restart the rebuild.');
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   return (
     <main className="yard-main yard-split">
       <aside className="yard-rail" aria-labelledby="yard-proposals-title">
@@ -87,6 +153,37 @@ export default function Proposals() {
             <small className="yard-status">{proposal.approved ? 'Approved' : 'Ready for review'}</small>
           </div>
         )}
+        {managed && <section className="yard-rail-heading" aria-label="Personal versions">
+          <h3>Active version</h3>
+          <p>{managed.active ? versionLabel(managed.active) : 'Official installation'}</p>
+          {!managed.available && <p>Enable Windows Sandbox to activate and open personal versions.</p>}
+          {managed.active && <button className="yard-link yard-refresh" disabled={!!busyAction || !managed.available}
+            onClick={() => void useVersion('launch')}>{busyAction === 'launch' ? 'Opening…'
+              : managed.isOpen ? 'Return to active version' : 'Open active version'}</button>}
+          {managed.isOpen && <>
+            <p>Save your work in the personal version before closing its Sandbox.</p>
+            <button className="yard-link yard-refresh" disabled={!!busyAction}
+              onClick={() => void useVersion('close')}>{busyAction === 'close' ? 'Closing…' : 'Close personal version'}</button>
+          </>}
+          {managed.previous && <>
+            <p>Rollback restores {versionLabel(managed.previous)} and its separate profile.</p>
+            <button className="yard-link yard-refresh" disabled={!!busyAction || !managed.available || managed.isOpen}
+              onClick={() => void useVersion('rollback')}>{busyAction === 'rollback' ? 'Checking previous build…' : 'Roll back'}</button>
+          </>}
+        </section>}
+        {rebuild && <section className="yard-rail-heading" aria-label="Official update rebuild">
+          <h3>Official update</h3>
+          <p role="status">{buildStatusLabel(rebuild)}</p>
+          {buildFailureLabel(rebuild) && <p>{buildFailureLabel(rebuild)}</p>}
+          {(rebuild.status === 'blocked' || rebuild.status === 'interrupted') && (
+            <button className="yard-link yard-refresh" disabled={retrying} onClick={() => void retryRebuild(
+              rebuild.id.endsWith('-repair') || rebuild.reason === 'patch-conflict-or-policy' ? 'repair' : 'retry')}>
+              {retrying ? 'Submitting…' : rebuild.reason === 'patch-conflict-or-policy' ? 'Ask Creator to propose a repair'
+                : rebuild.id.endsWith('-repair') ? 'Retry repair' : 'Retry rebuild'}
+            </button>
+          )}
+        </section>}
+        {versionNotice && <p className="yard-rail-heading" role="status">{versionNotice}</p>}
       </aside>
 
       {state === 'ready' && proposal ? (
@@ -101,6 +198,10 @@ export default function Proposals() {
             <div><dt>Scope</dt><dd>This installation</dd></div>
           </dl>
           <section className="yard-block"><h3>What changes</h3><p>{proposal.review.summary}</p></section>
+          {managed && <section className="yard-block">
+            <h3>Access</h3>
+            <p>Runs offline in Windows Sandbox. A checkpoint transfer shares the selected saved text download and goal with that version.</p>
+          </section>}
           <section className="yard-block">
             <h3>Checks</h3>
             <ul className="yard-verification">
@@ -120,7 +221,11 @@ export default function Proposals() {
               <>
                 <strong role="status">{trialRequested ? "Isolated trial requested." : staged
                   ? "Personal build verified and staged." : "Approval verified for this installation."}</strong>
-                {!staged && <button className="yard-primary" disabled={!!busyAction} onClick={() => void prepare(proposal)}>
+                {managed && managed.active?.id !== proposal.candidateId && <button className="yard-primary"
+                  disabled={!!busyAction || !managed.available || managed.isOpen} onClick={() => void useVersion('activate', proposal)}>
+                  {busyAction === 'activate' ? 'Verifying package and startup…' : 'Activate approved build'}
+                </button>}
+                {!managed && !staged && <button className="yard-primary" disabled={!!busyAction} onClick={() => void prepare(proposal)}>
                   {busyAction === "stage" ? "Verifying package…" : "Stage approved build"}
                 </button>}
                 {staged?.sandboxAvailable && <button className="yard-primary" disabled={!!busyAction} onClick={() => void trial(proposal)}>

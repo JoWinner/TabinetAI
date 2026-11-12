@@ -34,9 +34,10 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
     id: job.id, status: job.status, updatedAt: job.updatedAt,
     ...(job.candidateId ? { candidateId: job.candidateId } : {}),
     ...(job.reason ? { reason: job.reason } : {}),
+    ...(job.stage ? { stage: job.stage } : {}),
   };
 
-  function enqueue(installationId, input, rebuild) {
+  function enqueue(installationId, input, rebuild, retry = false) {
     if (!input || typeof input.operation !== 'string' || !input.operation.trim() || input.operation.length > 240
         || typeof input.expectedOutput !== 'string' || !input.expectedOutput.trim() || input.expectedOutput.length > 2000) {
       throw invalidRequest('Describe the requested capability and expected result.');
@@ -47,7 +48,9 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
     const requestDigest = sha256(JSON.stringify({ request, rebuild }));
     const saved = read(file);
     if (saved && saved.requestDigest !== requestDigest) throw invalidRequest('This report already has a different request.');
-    if (saved && (active.has(file) || ['ready', 'blocked'].includes(saved.status))) return publicJob(saved);
+    if (saved && (active.has(file) || saved.status === 'ready' || (saved.status === 'blocked' && !retry))) {
+      return publicJob(saved);
+    }
     const directory = ownerDirectory(installationId);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     function update(status, details = {}) {
@@ -72,15 +75,15 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
       }
       const patches = path.join(directory, 'patches');
       const candidate = await buildPersonal({
-        request: { installationId, releaseId: release.id, changeDigests: approved },
+        request: { installationId, releaseId: release.id, changeDigests: rebuild?.repair ? [] : approved },
         officialMirror, workRoot: path.join(base, 'worker'), resolveRelease: (id) => id === release.id ? release : undefined,
         loadPatch: (_owner, digest) => {
           try { return readFileSync(path.join(patches, digest + '.patch')); }
           catch (error) { if (error.code !== 'ENOENT') throw error; return undefined; }
         },
         allowedFiles, packageCandidate,
-        review: rebuild ? { title: 'Carry forward your personal changes', summary: request.expectedOutput } : undefined,
-        authorChange: rebuild ? undefined : ({ checkout }) => {
+        review: rebuild && !rebuild.repair ? { title: 'Carry forward your personal changes', summary: request.expectedOutput } : undefined,
+        authorChange: rebuild && !rebuild.repair ? undefined : ({ checkout }) => {
           update('authoring');
           return createScopedPatch({ checkout, allowedFiles, author, request });
         },
@@ -89,6 +92,7 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
           atomicWrite(path.join(patches, digest + '.patch'), patch);
         },
         onChecking: () => update('checking'),
+        onProgress: (stage) => update('checking', { stage }),
       });
       if (candidate.status !== 'ready') { update('blocked', { reason: candidate.reason }); return; }
       if ((await currentRelease())?.id !== candidate.releaseId) {
@@ -107,31 +111,59 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
 
   function submit(installationId, input) {
     if (typeof input?.requestId === 'string' && input.requestId.startsWith('rebase-')) throw invalidRequest('Invalid Creator report ID.');
-    return enqueue(installationId, input);
+    return enqueue(installationId, input, undefined, input?.retry === true);
   }
 
-  async function rebuildApproved(installationId) {
+  async function rebuildRequest(installationId) {
     const release = await currentRelease();
     const changes = broker.approvedChanges(installationId);
-    if (!release || !changes.length || broker.approvedReleaseId(installationId) === release.id
-        || broker.describe({ installationId })) return undefined;
+    if (!release || !changes.length || broker.approvedReleaseId(installationId) === release.id) return undefined;
     const rebuild = { releaseId: release.id, changes };
     const requestId = 'rebase-' + sha256(JSON.stringify(rebuild));
+    return { rebuild, requestId };
+  }
+
+  async function rebuildApproved(installationId, retry = false) {
+    const request = await rebuildRequest(installationId);
+    if (!request || broker.describe({ installationId })) return undefined;
+    const { rebuild, requestId } = request;
     return enqueue(installationId, {
       requestId, operation: 'Carry forward approved personal changes',
-      expectedOutput: 'Carry ' + changes.length + ' approved changes forward onto official release ' + release.id + '.',
-    }, rebuild);
+      expectedOutput: 'Carry ' + rebuild.changes.length + ' approved changes forward onto official release ' + rebuild.releaseId + '.',
+    }, rebuild, retry);
+  }
+
+  async function repairApproved(installationId) {
+    const request = await rebuildRequest(installationId);
+    if (!request || broker.describe({ installationId }) || request.rebuild.changes.length !== 1
+        || allowedFiles.length !== 1 || allowedFiles[0] !== 'electron/creator/personal-text.json'
+        || get(installationId, request.requestId)?.reason !== 'patch-conflict-or-policy') {
+      throw invalidRequest('No supported personal capability conflict is available to repair.');
+    }
+    return enqueue(installationId, {
+      requestId: request.requestId + '-repair',
+      operation: 'Count nonblank lines',
+      expectedOutput: 'Restore the approved nonblank line count for a saved UTF-8 text download.',
+    }, { ...request.rebuild, repair: true }, true);
+  }
+
+  function get(installationId, id) {
+    const file = jobFile(installationId, id);
+    const saved = read(file);
+    if (saved && !active.has(file) && ['queued', 'authoring', 'checking'].includes(saved.status)) {
+      return publicJob({ ...saved, status: 'interrupted' });
+    }
+    return publicJob(saved);
   }
 
   return {
-    submit, rebuildApproved,
-    get: (installationId, id) => {
-      const file = jobFile(installationId, id);
-      const saved = read(file);
-      if (saved && !active.has(file) && ['queued', 'authoring', 'checking'].includes(saved.status)) {
-        return publicJob({ ...saved, status: 'interrupted' });
-      }
-      return publicJob(saved);
+    submit, rebuildApproved, repairApproved, get,
+    async rebuildStatus(installationId) {
+      const request = await rebuildRequest(installationId);
+      if (!request) return undefined;
+      const rebase = get(installationId, request.requestId);
+      const repair = get(installationId, request.requestId + '-repair');
+      return repair ?? rebase;
     },
     idle: (installationId) => pending.get(installationId) ?? Promise.resolve(),
   };

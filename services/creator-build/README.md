@@ -1,5 +1,23 @@
 # Creator private-release pilot
 
+## One Windows installation
+
+The pilot uses the private GitHub repository for official source and CI. Personal source, build results and enrollment stay on the PC. Enable Windows Sandbox on Windows Pro, restart if Windows prompts you, and open Windows Sandbox once from Start to finish installing the client and its `wsb.exe` command.
+
+From the trusted checkout, start the pilot with Node 22 and a full, independently verified base commit. Use a distinct release ID for each commit. An installed Setup build must contain the pilot integration. Omit `-InstalledApp` to use the development app for verification.
+
+```powershell
+.\services\creator-build\pilot.ps1 -ReleaseId <release-id> -Commit <full-sha> -InstalledApp <TabinetAI.exe>
+```
+
+The script builds an offline dependency seed from the pinned base and records its SHA-256, lockfile SHA-256 and exact Node version in `creator-pilot/official.json` under the official app profile. It starts TabinetAI with the trusted checkout location. The official app automatically generates an Ed25519 manifest key and enrollment token, stores them under Windows account encryption, and starts the coordinator on a loopback port. Creator uses the AI connection selected in TabinetAI, with the existing signed-in Codex CLI as the fallback. The sandbox receives no provider settings, tokens, browser profile, Git history or publishing credentials.
+
+The pilot author can edit only `electron/creator/personal-text.json`. Ask Master to download one UTF-8 text file, use Creator to add **Count nonblank lines**, then save the count. Approve the independently checked candidate in Proposals and choose **Activate approved build**. From the original report, **Open active version with checkpoint** sends the encrypted checkpoint and exactly one digest-verified input into the isolated version. In that version, select the report and choose **Resume Minion**. The work runs offline. Further browser work requires a connected environment and fresh authentication where needed.
+
+To advance a verified release, repeat the command with its release ID and commit. The same local installation queues its approved patch for independent checks on the new base. Approve the new candidate before activating it. A conflict leaves the previous version available and offers a repair for the pilot capability. Rollback selects the previous verified build with its separate profile.
+
+The CLI below also supports direct host launch for existing development fixtures. For actual personal updates, use the Yard controls, which perform launch and readiness checks inside Windows Sandbox.
+
 The build worker and launcher policy can be exercised with Node 22.
 
 ```powershell
@@ -18,7 +36,7 @@ The release broker requires an authenticated installation principal from its cal
 
 The authenticated delivery server accepts a separate 32-byte enrollment token for each installation and stores only the token digest in its configuration. Keep the service on loopback behind a trusted HTTPS ingress for remote access. The server serves review metadata, accepts approval for an exact digest, and returns the approved manifest and archive through installation-scoped endpoints.
 
-A deployment needs an isolated Windows runner, a managed signing key, and an HTTPS ingress. Keep the release keys, official publishing credentials, and live browser profiles outside the generated application.
+A remote deployment needs an isolated Windows runner, a managed signing key, and an HTTPS ingress. The local pilot binds to loopback and uses a Windows-account-encrypted key. Keep the release keys, official publishing credentials, and live browser profiles outside the generated application.
 
 ## Reviewing a build in Creator’s Yard
 
@@ -52,19 +70,19 @@ node tools/personal-launcher/cli.cjs C:/tabinet/launcher.json rollback
 
 Use the candidate ID and SHA-256 shown in the Yard's Build details. Activation checks the signed approval and probes the unpacked app in a fresh profile. It records the new selection only when the browser workspace renders and the process exits successfully. Rollback rechecks the previous retained archive and selects its own profile. The launcher commands are separate from the Yard. The launch command runs under the current Windows account. For OS-level isolation, run personal builds under a dedicated Windows account or in a VM.
 
-In the originating Yard, open a waiting report and choose **Export checkpoint**. In the receiving version, choose **Import checkpoint** under Reports and review the waiting Minion before continuing. The checkpoint is encrypted for the current Windows account. It carries approved file references and saved assignment progress. Browser sessions and provider settings stay in their profiles. A changed input or an unresolved external action blocks continuation.
+For a same-account development fixture, open a waiting report and choose **Export checkpoint**. In the receiving version, choose **Import checkpoint** under Reports and review the waiting Minion before continuing. The exported file is encrypted for the current Windows account. Use the separate **Open active version with checkpoint** command to transfer to a Windows Sandbox guest.
 
 ## Resuming with a local capability
 
 Leader can request a local CSV capability for two or more completed downloads. Creator composes the requested column normalization, row combination, and duplicate removal operations, then checks the actual inputs before presenting the proposal in the report. The proposal is bound to the exact goal revision, Minion, and input digests.
 
-**Approve and continue** rechecks the saved inputs, saves the result as a goal artifact, and puts the same Minion back in the work queue. Completed siblings are preserved. Dependent Minions wait for normal completion checks. The local tool cannot make external changes, and a checkpoint with an uncertain external effect still requires reconciliation. This pilot supports UTF-8 CSV files with matching columns. Personal application builds still need a separate production activation and run handoff path.
+**Approve and continue** rechecks the saved inputs, saves the result as a goal artifact, and puts the same Minion back in the work queue. Completed siblings are preserved. Dependent Minions wait for normal completion checks. The local tool cannot make external changes, and a checkpoint with an uncertain external effect still requires reconciliation. The CSV path supports UTF-8 files with matching columns.
 
 ## Creator-authored app updates
 
 A Creator report can request a private build from the Yard. The service receives only the report ID, operation, and expected result. It reads the configured source allowlist on the official Git commit, asks its configured model for exact text edits, rejects out-of-scope edits, and returns a candidate only after the independently configured packaging check passes. Job state and patch data are partitioned by installation. Approving a candidate preserves its ordered patch list for subsequent builds. When the official release record changes, the coordinator queues a rebuild of those approved patches on the new pinned base. The result requires fresh approval. A patch conflict or failed check leaves the approved changes available for repair.
 
-The coordinator entry point is services/creator-build/service.cjs. Start it with the absolute path of a private operator-owned CommonJS configuration file. Supply root, officialMirror, releaseRecord, signingKeyFile, enrollments, allowedFiles, model, and packageInIsolatedRunner. The release record contains id, version, and commit. The model configuration contains baseUrl and model, with an optional token. The packaging adapter takes the checked-out candidate and must return archive bytes and actual verification checks from a disposable Windows runner. Keep coordinator credentials and the user's live profile outside that runner. Use one coordinator process per state directory, and put the loopback listener behind your authenticated HTTPS ingress.
+The coordinator entry point is `services/creator-build/service.cjs`. The app starts it directly in the one-installation pilot. A separate operator-owned deployment can supply `root`, `officialMirror`, `releaseRecord`, `signingKeyFile`, `enrollments`, `allowedFiles`, `model`, and either `sandbox` or `packageInIsolatedRunner` in an absolute CommonJS configuration file. The built-in Sandbox adapter needs a pinned offline seed and an independently controlled acceptance script. Keep coordinator credentials and the user's live profile outside the runner. Use one coordinator process per state directory. Remote delivery requires an authenticated HTTPS ingress.
 
 ## Official Windows installer
 

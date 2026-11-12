@@ -47,15 +47,29 @@ export interface CreatorJobStatus {
   id: string;
   status: 'queued' | 'authoring' | 'checking' | 'ready' | 'blocked' | 'interrupted';
   updatedAt: string;
+  stage?: 'starting-sandbox' | 'packaging' | 'verifying';
+  reason?: string;
+  candidateId?: string;
 }
+
+export interface ManagedBuild { id: string; digest: string; revision: number; releaseId?: string }
+export interface ManagedVersions { active: ManagedBuild | null; previous: ManagedBuild | null }
+export interface ManagedStatus extends ManagedVersions { available: boolean; isOpen: boolean }
 
 export interface CreatorYardAPI {
   getPrivateJob(reportId: string): Promise<CreatorJobStatus | null | undefined>;
   requestPrivateBuild(reportId: string): Promise<CreatorJobStatus>;
   getProposal(): Promise<CreatorProposal | null | undefined>;
+  rebuildJob(action?: 'retry' | 'repair'): Promise<CreatorJobStatus | null | undefined>;
   approveProposal(proposal: CreatorProposal): Promise<CreatorProposal>;
   stageProposal(proposal: CreatorProposal): Promise<{ sandboxAvailable: boolean }>;
   openTrial(proposal: CreatorProposal): Promise<void>;
+  managedStatus(): Promise<ManagedStatus | undefined>;
+  activateBuild(proposal: CreatorProposal): Promise<ManagedStatus>;
+  launchBuild(): Promise<ManagedStatus>;
+  closeBuild(): Promise<ManagedStatus>;
+  transferToBuild(reportId: string): Promise<void>;
+  rollbackBuild(): Promise<ManagedStatus>;
   snapshot(): Promise<CreatorYardSnapshot>;
   onChange(listener: (snapshot: CreatorYardSnapshot) => void): () => void;
   goToGoal(reportId: string): Promise<void>;

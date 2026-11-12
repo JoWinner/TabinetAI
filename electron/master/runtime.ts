@@ -20,6 +20,8 @@ import { buildLocalCsvPlan, runLocalCsvPlan } from '../creator/local-csv';
 import { exportCheckpoint } from '../creator/handoff';
 import { closeCreatorReports, creatorReports, saveCreatorReport } from '../creator/reports';
 import { registerCreatorYard } from '../creator/window';
+import { hasPersonalLineCount, lineCountOperation, runPersonalLineCount } from '../creator/personal-text';
+import { removeConsumedSandboxInput } from '../creator/sandbox-handoff';
 import { ArtifactStore } from './artifacts';
 import mammoth from 'mammoth';
 import { capturePage, compactWorkers, ReadRecipes } from './recipes';
@@ -402,6 +404,7 @@ export class MasterRuntime {
     await this.execution;
     if (transferred) {
       const [minion] = selected;
+      if (await this.completePersonalTextCheckpoint(minion)) return;
       const checkpoint = minion.creatorCheckpoint;
       const revision = this.state.creatorRevision;
       if (!checkpoint || !revision) throw Error('The imported checkpoint is unavailable.');
@@ -505,6 +508,68 @@ export class MasterRuntime {
         this.state.summary = undefined;
         this.beginRun(revision, this.abort.signal, true);
       }
+    } finally {
+      if (this.creatorWork === controller) this.creatorWork = undefined;
+    }
+  }
+
+  async completePersonalTextCheckpoint(minion: Minion): Promise<boolean> {
+    const checkpoint = minion.creatorCheckpoint;
+    if (!hasPersonalLineCount() || checkpoint?.request.operation.trim().toLowerCase() !== lineCountOperation.toLowerCase()) {
+      return false;
+    }
+    if (this.creatorWork || this.state.handoffMinionId !== minion.id || checkpoint.inputs.length !== 1
+        || this.state.stage !== 'attention' || minion.status !== 'attention') {
+      throw Error('This text checkpoint is unavailable.');
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.creatorWork = controller;
+    try {
+      const ensureCurrent = () => {
+        signal.throwIfAborted();
+        if (minion.creatorCheckpoint !== checkpoint || this.state.creatorRevision !== checkpoint.goalRevision
+            || this.state.handoffMinionId !== minion.id || this.state.stage !== 'attention') {
+          throw Error('The imported checkpoint changed before it could continue.');
+        }
+        this.startedAt ||= this.state.runStartedAt ?? 0;
+        this.checkBudget();
+      };
+      ensureCurrent();
+      const [input] = await readCapabilityInputs(checkpoint, { id: this.state.id, revision: this.state.creatorRevision! },
+        minion, signal, 8 * 1024 * 1024);
+      const result = 'Nonblank lines: ' + runPersonalLineCount(input);
+      ensureCurrent();
+      const artifact = await artifactRoot().create(this.state.id, {
+        name: 'line-count.txt', format: 'txt', content: result + '\n',
+      }, { signal, settings: this.settings() });
+      ensureCurrent();
+      const download = minion.downloads?.find(file => file.id === checkpoint.inputs[0].id);
+      closeCreatorReports(this.state, 'capability-applied', new Set([minion.id]));
+      minion.creatorCheckpoint = undefined;
+      minion.creatorOutputId = artifact.id;
+      this.state.handoffMinionId = undefined;
+      this.finish(minion, result);
+      requeueCapabilityDependents(this.state.minions, minion.number);
+      for (const dependent of this.state.minions.filter(item => item.status === 'waiting')) {
+        dependent.status = 'attention';
+        dependent.activity = 'Ready to resume when a connection is available.';
+        this.workspace.activity(dependent);
+      }
+      this.workspace.activity(minion);
+      this.message('Master', 'Minion ' + minion.number + ' saved ' + artifact.name + '. ' + result + '.');
+      const message = this.state.messages.at(-1);
+      if (message) message.artifacts = [artifact];
+      const finished = this.state.minions.every(item => item.status === 'done');
+      this.state.error = undefined;
+      this.state.summary = this.state.minions.filter(item => item.status === 'done')
+        .map(item => item.intent.title + '\n' + item.result).join('\n\n');
+      this.status(finished ? 'finished' : 'attention', finished ? 'Your Minions have finished.'
+        : 'The saved assignment finished. Remaining work can require a connection or reauthentication.');
+      if (this.options.persist) this.options.persist();
+      else this.store.set('state', this.state);
+      await removeConsumedSandboxInput(download?.path).catch(() => {});
+      return true;
     } finally {
       if (this.creatorWork === controller) this.creatorWork = undefined;
     }
@@ -1141,7 +1206,7 @@ export class MasterRuntime {
   }
 }
 
-export function registerMaster(owner:BrowserWindow):MasterRuntime{
+export function registerMaster(owner:BrowserWindow, transferredGoal?:MasterState):MasterRuntime{
   registerExamples();
   const storage=new Store({name:'master-goals-v1'}),workspace=new AgentWorkspace(owner),runtimes=new Map<string,MasterRuntime>();
   const legacy=new Store({name:'master-v1'}).get('state') as MasterState|undefined;
@@ -1185,6 +1250,13 @@ export function registerMaster(owner:BrowserWindow):MasterRuntime{
     runtimes.set(runtime.state.id,runtime);return runtime;
   };
   for(const s of saved.slice(-40))if(s&&typeof s.id==='string'&&Array.isArray(s.minions)&&Array.isArray(s.messages))create(s);
+  if (transferredGoal) {
+    if (runtimes.has(transferredGoal.id)) throw Error('This goal already exists in this version. Open the active version to continue it.');
+    if (runtimes.size >= 40) throw Error('Remove an older goal before transferring a checkpoint.');
+    create(transferredGoal);
+    activeId = transferredGoal.id;
+    persist();
+  }
   if(!runtimes.size){const first=create(blankState());activeId=first.state.id;}
   if(!runtimes.has(activeId))activeId=runtimes.keys().next().value!;
   const current=()=>runtimes.get(activeId)!;

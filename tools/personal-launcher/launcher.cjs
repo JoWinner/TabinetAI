@@ -21,7 +21,7 @@ function createPersonalLauncher({
       const payload = verifyManifest(manifest, { publicKey, installationId, now });
       const state = await readState();
       if (payload.revision <= state.highestRevision) throw new Error('Personal release revision has already been used');
-      const build = { id: payload.candidateId, digest: payload.packageDigest, revision: payload.revision };
+      const build = { id: payload.candidateId, digest: payload.packageDigest, revision: payload.revision, releaseId: payload.releaseId };
       await prepare(build);
       if (!await verifyStaged(build.id, build.digest, build) || !await checkReady(build.id, build)) {
         throw new Error('Personal build did not pass the readiness check');
