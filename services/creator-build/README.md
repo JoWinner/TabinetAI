@@ -32,3 +32,9 @@ Set these values for the TabinetAI main process through the installation's trust
 - TABINETAI_CREATOR_PUBLIC_KEY_FILE points to the pinned Ed25519 public key in PEM format.
 
 The renderer receives the proposal and approval status. The client validates the signed approval against the installation, candidate ID, release ID, review record, and exact package digest. Approval is available in the Yard once configured. Activation still requires the trusted launcher integration.
+
+## Staging and opening a Windows trial
+
+After approval, choose **Stage approved build** in the Yard. TabinetAI streams the ZIP to a temporary directory in its own profile, verifies it against the signed SHA-256 digest, and publishes the staged directory atomically. The archive is verified again before launch.
+
+**Open isolated trial** is available on a Windows host with Windows Sandbox. The sandbox maps the staged directory read-only and verifies the archive in the guest before extraction. The trial uses a fresh guest profile with networking, clipboard, audio, video, and printer sharing disabled. Starting the sandbox does not promote the build or transfer a live goal. Production activation, rollback integration, and Minion continuation still require the trusted runner and verified handoff.

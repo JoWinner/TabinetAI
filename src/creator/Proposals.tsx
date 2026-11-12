@@ -7,6 +7,9 @@ export default function Proposals() {
   const [state, setState] = useState<'loading' | 'ready' | 'unconfigured' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [approving, setApproving] = useState(false);
+  const [staged, setStaged] = useState<{ sandboxAvailable: boolean }>();
+  const [busyAction, setBusyAction] = useState<'stage' | 'trial'>();
+  const [trialRequested, setTrialRequested] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -24,6 +27,8 @@ export default function Proposals() {
   const refresh = () => {
     setError('');
     setState('loading');
+    setStaged(undefined);
+    setTrialRequested(false);
     setAttempt((current) => current + 1);
   };
 
@@ -39,6 +44,31 @@ export default function Proposals() {
     }
   }
 
+  async function prepare(current: CreatorProposal) {
+    setBusyAction('stage');
+    setError('');
+    try {
+      setStaged(await window.creatorYard.stageProposal(current));
+    } catch {
+      setError('The approved package could not be verified and staged. Refresh to check the current build.');
+    } finally {
+      setBusyAction(undefined);
+    }
+  }
+
+  async function trial(current: CreatorProposal) {
+    setBusyAction('trial');
+    setError('');
+    try {
+      await window.creatorYard.openTrial(current);
+      setTrialRequested(true);
+    } catch {
+      setError('The isolated trial could not open. Check Windows Sandbox and the staged build.');
+    } finally {
+      setBusyAction(undefined);
+    }
+  }
+
   return (
     <main className="yard-main yard-split">
       <aside className="yard-rail" aria-labelledby="yard-proposals-title">
@@ -46,7 +76,7 @@ export default function Proposals() {
           <h2 id="yard-proposals-title">Proposals</h2>
           <p>Personal updates for this installation.</p>
           {state !== 'unconfigured' && (
-            <button className="yard-link yard-refresh" onClick={refresh} disabled={state === 'loading' || approving}>
+            <button className="yard-link yard-refresh" onClick={refresh} disabled={state === 'loading' || approving || !!busyAction}>
               <RefreshCw size={15} aria-hidden="true" /> Refresh
             </button>
           )}
@@ -87,7 +117,17 @@ export default function Proposals() {
           <footer className="yard-detail-footer">
             {error && <p role="alert">{error}</p>}
             {proposal.approved ? (
-              <strong role="status">Approval verified for this installation.</strong>
+              <>
+                <strong role="status">{trialRequested ? "Isolated trial requested." : staged
+                  ? "Personal build verified and staged." : "Approval verified for this installation."}</strong>
+                {!staged && <button className="yard-primary" disabled={!!busyAction} onClick={() => void prepare(proposal)}>
+                  {busyAction === "stage" ? "Verifying package…" : "Stage approved build"}
+                </button>}
+                {staged?.sandboxAvailable && <button className="yard-primary" disabled={!!busyAction} onClick={() => void trial(proposal)}>
+                  {busyAction === "trial" ? "Opening trial…" : "Open isolated trial"}
+                </button>}
+                {staged && !staged.sandboxAvailable && <span>Windows Sandbox is required to open the staged build.</span>}
+              </>
             ) : (
               <button className="yard-primary" disabled={approving} onClick={() => void approve(proposal)}>
                 {approving ? 'Verifying approval…' : 'Approve this build'}

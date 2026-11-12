@@ -4,6 +4,8 @@ import type { CreatorYardAPI, CreatorYardSnapshot } from '../src/creator/types';
 const api: CreatorYardAPI = {
   getProposal: () => ipcRenderer.invoke('creator-yard:get-proposal'),
   approveProposal: (proposal) => ipcRenderer.invoke('creator-yard:approve-proposal', proposal),
+  stageProposal: (proposal) => ipcRenderer.invoke('creator-yard:stage-proposal', proposal),
+  openTrial: (proposal) => ipcRenderer.invoke('creator-yard:open-trial', proposal),
   snapshot: () => ipcRenderer.invoke('creator-yard:snapshot'),
   goToGoal: (id) => ipcRenderer.invoke('creator-yard:go-to-goal', id),
   onChange: (callback) => {

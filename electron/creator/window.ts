@@ -1,6 +1,8 @@
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { releaseClientFromEnvironment } from './release-client.cjs';
+import { createPackageStaging } from '../../tools/personal-launcher/staging.cjs';
+import { openSandboxTrial, sandboxAvailable } from '../../tools/personal-launcher/windows-sandbox.cjs';
 import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
 
 interface YardOptions {
@@ -87,6 +89,21 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
     if (!client) throw new Error('The personal release service is unavailable.');
     return client.approve(proposal);
   });
+  function packageStaging() {
+    const client = releaseClientFromEnvironment();
+    if (!client) throw new Error('The personal release service is unavailable.');
+    return createPackageStaging({ root: path.join(app.getPath('userData'), 'personal-releases'), client });
+  }
+  ipcMain.handle('creator-yard:stage-proposal', async (event, proposal: CreatorProposal) => {
+    checkSender(event, yard);
+    await packageStaging().stage(proposal);
+    return { sandboxAvailable: sandboxAvailable() };
+  });
+  ipcMain.handle('creator-yard:open-trial', async (event, proposal: CreatorProposal) => {
+    checkSender(event, yard);
+    const staged = await packageStaging().verify(proposal);
+    await openSandboxTrial(staged);
+  });
   ipcMain.handle('creator-yard:snapshot', (event) => {
     checkSender(event, yard);
     return snapshot();
@@ -103,7 +120,7 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

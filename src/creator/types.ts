@@ -33,6 +33,8 @@ export interface CreatorProposal {
 export interface CreatorYardAPI {
   getProposal(): Promise<CreatorProposal | null | undefined>;
   approveProposal(proposal: CreatorProposal): Promise<CreatorProposal>;
+  stageProposal(proposal: CreatorProposal): Promise<{ sandboxAvailable: boolean }>;
+  openTrial(proposal: CreatorProposal): Promise<void>;
   snapshot(): Promise<CreatorYardSnapshot>;
   onChange(listener: (snapshot: CreatorYardSnapshot) => void): () => void;
   goToGoal(reportId: string): Promise<void>;
