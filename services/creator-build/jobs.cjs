@@ -23,7 +23,7 @@ function createFileReleaseStore(root) {
     return path.join(directory, sha256(Buffer.from(installationId)));
   }
 
-  function get(installationId) {
+  function get(installationId, { metadataOnly = false } = {}) {
     const installation = installationPath(installationId);
     if (!installation) return undefined;
     let state;
@@ -35,6 +35,7 @@ function createFileReleaseStore(root) {
     }
     const { packageDigest } = state.candidate;
     if (!sha256Pattern.test(packageDigest)) throw new Error('Invalid stored release digest');
+    if (metadataOnly) return state;
     const archive = fs.readFileSync(path.join(installation, packageDigest + '.zip'));
     if (sha256(archive) !== packageDigest) throw new Error('Stored release artifact did not match its digest');
     return { ...state, candidate: { ...state.candidate, archive } };

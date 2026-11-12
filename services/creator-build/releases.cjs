@@ -18,7 +18,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
       throw new Error('Invalid private build candidate');
     }
     const review = candidate.review === undefined ? undefined : normalizeReview(candidate.review);
-    const previous = store.get(installationId);
+    const previous = store.get(installationId, { metadataOnly: true });
     if (candidate.releaseId !== currentRelease()) throw new Error('The official release changed before registration');
     if (expectedApprovedChanges && JSON.stringify(expectedApprovedChanges) !== JSON.stringify(previous?.approvedChanges ?? [])) {
       throw new Error('Approved personal changes changed before registration');
@@ -35,7 +35,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
 
   function approve(principal, candidateId, packageDigest) {
     const installationId = principal?.installationId;
-    const installation = store.get(installationId);
+    const installation = store.get(installationId, { metadataOnly: true });
     const candidate = installation?.candidate;
     if (candidate?.candidateId !== candidateId || !candidate || candidate.packageDigest !== packageDigest
         || candidate.releaseId !== currentRelease()) {
@@ -64,7 +64,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
   }
 
   function describe(principal) {
-    const installation = store.get(principal?.installationId);
+    const installation = store.get(principal?.installationId, { metadataOnly: true });
     const candidate = installation?.candidate;
     if (!candidate || candidate.releaseId !== currentRelease()) return undefined;
     const { candidateId, releaseId, packageDigest } = candidate;
@@ -73,8 +73,8 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
   }
 
   return { register, approve, download, describe,
-    approvedReleaseId: (installationId) => store.get(installationId)?.approvedReleaseId,
-    approvedChanges: (installationId) => [...(store.get(installationId)?.approvedChanges ?? [])] };
+    approvedReleaseId: (installationId) => store.get(installationId, { metadataOnly: true })?.approvedReleaseId,
+    approvedChanges: (installationId) => [...(store.get(installationId, { metadataOnly: true })?.approvedChanges ?? [])] };
 }
 
 module.exports = { createReleaseBroker };

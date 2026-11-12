@@ -153,7 +153,11 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
     if (saved && !active.has(file) && ['queued', 'authoring', 'checking'].includes(saved.status)) {
       return publicJob({ ...saved, status: 'interrupted' });
     }
-    return publicJob(saved);
+    const job = publicJob(saved);
+    if (job?.status === 'ready' && broker.describe({ installationId })?.candidateId !== job.candidateId) {
+      return { ...job, superseded: true };
+    }
+    return job;
   }
 
   return {

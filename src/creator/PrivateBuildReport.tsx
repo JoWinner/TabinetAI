@@ -31,6 +31,7 @@ const blockedReasons: Record<string, string> = {
 };
 
 export function buildStatusLabel(job: CreatorJobStatus) {
+  if (job.superseded) return 'Superseded by a newer proposal or official base';
   return job.status === 'checking' && job.stage ? buildStages[job.stage] : labels[job.status];
 }
 
@@ -109,7 +110,9 @@ export default function PrivateBuildReport({ report, showProposals }: { report: 
         </button>
       )}
       {job?.status === 'ready' && <>
-        <button className="yard-link yard-refresh" onClick={showProposals}>View current proposal</button>
+        <button className="yard-link yard-refresh" onClick={showProposals}>
+          {job.superseded ? 'Review available proposals' : 'View current proposal'}
+        </button>
         {report.state === 'reported' && report.fileCount === 1 && report.operation.trim().toLowerCase() === 'count nonblank lines' && <>
           <p>Transfer sends this goal and its verified text download to the active personal version.</p>
           <button className="yard-link yard-refresh" disabled={transferring} onClick={() => void transfer()}>

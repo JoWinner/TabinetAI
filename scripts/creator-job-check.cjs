@@ -95,6 +95,10 @@ test('a report produces a private checked patch on the official base and never c
     assert.ok(rebuild);
     await jobs.idle('alice');
     assert.equal(jobs.get('alice', rebuild.id).status, 'ready');
+    const previous = await (await send('alice', '/v1/creator-job/report-1')).json();
+    assert.equal(previous.superseded, true);
+    assert.equal(previous.candidateId, candidate.candidateId);
+    assert.equal((await (await send('alice', '/v1/personal-rebuild')).json()).candidateId, jobs.get('alice', rebuild.id).candidateId);
     const updated = await (await send('alice', '/v1/personal-release')).json();
     assert.equal(updated.releaseId, 'official-2');
     assert.equal(updated.approved, false);

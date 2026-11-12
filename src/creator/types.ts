@@ -50,6 +50,7 @@ export interface CreatorJobStatus {
   stage?: 'starting-sandbox' | 'packaging' | 'verifying';
   reason?: string;
   candidateId?: string;
+  superseded?: boolean;
 }
 
 export interface ManagedBuild { id: string; digest: string; revision: number; releaseId?: string }
