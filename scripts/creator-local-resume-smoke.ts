@@ -44,6 +44,7 @@ const server = createServer(async (req, res) => {
     res.end();
   }
 });
+app.disableHardwareAcceleration();
 app.on('browser-window-created', (_event, window) => {
   window.show = () => {};
   window.focus = () => {};
