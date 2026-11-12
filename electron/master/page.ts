@@ -4,7 +4,7 @@ import type { ActionReceipt, BrowserAction, PageObservation } from '../../src/ma
 
 const prefix = 'tabinet-target:';
 interface Target { frame?: [number, number]; shadow: string[]; selector: string }
-export interface LocatedControl { tag: string; name: string; href: string; type: string; search: boolean; submits: boolean; identity: string; password: boolean; file: boolean; multiple: boolean; reading?:'dismiss'|'disclose'|'tab' }
+export interface LocatedControl { tag: string; name: string; href: string; download?: boolean; type: string; search: boolean; submits: boolean; identity: string; password: boolean; file: boolean; multiple: boolean; reading?:'dismiss'|'disclose'|'tab' }
 const selected = new WeakMap<WebContents, { target: string; identity: string }>();
 const previewScales = new WeakMap<WebContents, number>();
 const previewSurfaces = new WeakMap<WebContents,{width:number;height:number}>();
@@ -184,7 +184,7 @@ const dom = String.raw`
     const modal=e.closest('dialog,[role="dialog"],[aria-modal="true"],[id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="popup" i],[class*="popup" i],[id*="modal" i],[class*="modal" i]');
     if(modal)return 'dismiss';
   };
-  const info=e=>{const form=e.form||e.closest('form');const type=(e.getAttribute('type')||'').toLowerCase();const name=nameOf(e),submits=!!form&&(e.type==='submit'||e.type==='image')&&!form.matches('[role=search]')&&!form.querySelector('input[type=search],[role=searchbox]'),reading=readingOf(e,name,submits);return {tag:e.tagName.toLowerCase(),name,href:e.tagName==='A'?e.href:'',type,submits,reading,password:type==='password',file:type==='file',multiple:!!e.multiple,identity:JSON.stringify([location.href,nodeId(e),e.tagName,type,name,e.getAttribute('href'),e.getAttribute('name'),e.getAttribute('disabled'),e.getAttribute('aria-disabled'),e.getAttribute('formaction'),form?form.action:'',form?form.method:'',reading,e.getAttribute('aria-controls')]),search:type==='search'||e.getAttribute('role')==='searchbox'||/search|query|^q$/i.test(name+' '+(e.getAttribute('name')||''))||!!e.closest('[role="search"]')};};
+  const info=e=>{const form=e.form||e.closest('form');const type=(e.getAttribute('type')||'').toLowerCase();const name=nameOf(e),submits=!!form&&(e.type==='submit'||e.type==='image')&&!form.matches('[role=search]')&&!form.querySelector('input[type=search],[role=searchbox]'),reading=readingOf(e,name,submits);return {tag:e.tagName.toLowerCase(),name,href:e.tagName==='A'?e.href:'',download:e.tagName==='A'&&e.hasAttribute('download')&&!e.hasAttribute('onclick')&&!e.hasAttribute('ping'),type,submits,reading,password:type==='password',file:type==='file',multiple:!!e.multiple,identity:JSON.stringify([location.href,nodeId(e),e.tagName,type,name,e.getAttribute('href'),e.getAttribute('download'),e.getAttribute('onclick'),e.getAttribute('ping'),e.getAttribute('name'),e.getAttribute('disabled'),e.getAttribute('aria-disabled'),e.getAttribute('formaction'),form?form.action:'',form?form.method:'',reading,e.getAttribute('aria-controls')]),search:type==='search'||e.getAttribute('role')==='searchbox'||/search|query|^q$/i.test(name+' '+(e.getAttribute('name')||''))||!!e.closest('[role="search"]')};};
 `;
 
 function decode(target: string): Target {

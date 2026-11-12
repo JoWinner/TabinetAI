@@ -165,6 +165,7 @@ export class MasterRuntime {
   private live=new Map<string,WebContents>();
   private execution?:Promise<void>;
   private creatorWork?: AbortController;
+  private directDownloads = new Map<string, { webContentsId: number; url: string; receiptId: string }>();
   private options:RuntimeOptions;
   private forceFull=new Set<string>();
   private approvedOrigins=new Set<string>();
@@ -575,6 +576,18 @@ export class MasterRuntime {
     }
   }
 
+  confirmDirectDownload(minion: Minion, source: WebContents, item: Electron.DownloadItem) {
+    const pending = this.directDownloads.get(minion.id);
+    if (!pending || source.id !== pending.webContentsId || item.getURLChain()[0] !== pending.url) return;
+    this.directDownloads.delete(minion.id);
+    return () => {
+      minion.receipts = minion.receipts?.map(receipt => receipt.id === pending.receiptId ? {
+        ...receipt, delivery: 'delivered_verified', finishedAt: new Date().toISOString(),
+        verification: { scope: 'application_outcome', satisfied: true, applicationCommit: 'verified' },
+      } : receipt);
+    };
+  }
+
   async takeover(id:string,resume:boolean):Promise<void> {
     const m=this.state.minions.find(m=>m.id===id);if(!m)throw Error('That Minion is no longer available.');
     if(typeof resume!=='boolean')throw Error('Choose take over or resume.');
@@ -982,19 +995,38 @@ export class MasterRuntime {
     if(target.file)throw Error('Use the upload action so you can choose the file yourself.');
     const pageUrl=wc.getURL();
     const link=action.type==='click'&&target.href?publicUrl(target.href,this.requestedUrls):undefined;
+    const directDownload = !!(link && target.download && new URL(link).origin === new URL(pageUrl).origin);
     const readingClick=action.type==='click'&&permitsResearchClick(target);
     if(minion.intent.readOnly&&action.type==='click'&&!readingClick&&(!link||consequentialLink(link,target.name)))throw new BrowserActionError(`The control “${target.name||'unnamed control'}” is not verified as a read-only presentation control; no input was sent. Continue researching: read or capture visible facts, scroll, use a host-marked reading control or an ordinary source link, or consult another permitted source. Do not repeat this blocked click. Purchase, sign-in and submission actions remain outside this assignment.`);
     if(link)await this.authorizeSite(minion,link,signal);
-    const needsApproval=action.type==='click'?(!readingClick&&(!link||consequentialLink(link,target.name))):action.type==='select'||(action.type==='type'&&(!target.search||action.submit));
+    const needsApproval=action.type==='click'?(directDownload||(!readingClick&&(!link||consequentialLink(link,target.name)))):action.type==='select'||(action.type==='type'&&(!target.search||action.submit));
     if(needsApproval||this.state.policy?.approvalMode==='ask'){
       const description=action.type==='type'?`Minion ${minion.number} wants to enter “${action.text.slice(0,180)}” into “${target.name||'this field'}” on ${new URL(pageUrl).hostname}${action.submit?' and submit it':''}.`:`Minion ${minion.number} wants to ${action.type==='select'?'change':'press'} “${target.name||'this control'}” on ${new URL(pageUrl).hostname}. This may change the site.`;
-      const sensitive=action.type==='click'?(link?consequentialLink(link,target.name):target.submits||/\b(send|submit|delete|remove|pay|buy|purchase|order|confirm|transfer|publish|post|book|subscribe|cancel|save|apply|sign.?out|log.?out|download|accept|agree|allow|authorize|grant|connect)\b/i.test(target.name)):(action.type==='type'&&((action.submit&&!target.search)||/credit|card.?number|cvc|cvv|social.?security|passport|bank.?account|routing.?number/i.test(target.name)));
+      const sensitive=action.type==='click'?(directDownload||(link?consequentialLink(link,target.name):target.submits||/\b(send|submit|delete|remove|pay|buy|purchase|order|confirm|transfer|publish|post|book|subscribe|cancel|save|apply|sign.?out|log.?out|download|accept|agree|allow|authorize|grant|connect)\b/i.test(target.name))):(action.type==='type'&&((action.submit&&!target.search)||/credit|card.?number|cvc|cvv|social.?security|passport|bank.?account|routing.?number/i.test(target.name)));
       if(!await this.permission(minion,description,signal,sensitive))throw Error('You declined this action.');
       await this.checkpoint(minion,signal);
       const current=await locate(wc,action.target);await this.checkpoint(minion,signal);
       if(wc.getURL()!==pageUrl||current.identity!==target.identity)throw new BrowserActionError('That page or control changed while waiting. Inspect the current page again.');
     }
     await this.checkpoint(minion,signal);minion.status='working';this.visuals.delete(minion.id);
+    if (directDownload && link) {
+      // A native download skips page click handlers and can be verified by Electron's saved-file event.
+      const receiptId = randomUUID();
+      const at = new Date().toISOString();
+      const url = new URL(link);
+      url.hash = '';
+      this.directDownloads.set(minion.id, { webContentsId: wc.id, url: url.href, receiptId });
+      this.pendingDispatch.add(minion.id);
+      wc.downloadURL(url.href);
+      this.noteReceipt(minion, {
+        id: receiptId, action: 'download', startedAt: at, finishedAt: at,
+        target: { kind: 'browser', webContentsId: wc.id, url: url.href },
+        delivery: 'delivered_unverified', retry: 'unsafe',
+        verification: { scope: 'input_dispatch', applicationCommit: 'not_verified' },
+      });
+      this.noteBrowserAction(minion, { action: 'click', at, url: pageUrl, target: target.name, destination: link });
+      return;
+    }
     this.noteReceipt(minion,await performPage(wc,action,signal));
     if(action.type==='click')this.noteBrowserAction(minion,{action:'click',at:new Date().toISOString(),url:pageUrl,target:target.name,destination:link});
     await this.checkpoint(minion,signal);await this.ready(minion,wc,signal);
@@ -1222,6 +1254,7 @@ export function registerMaster(owner:BrowserWindow, transferredGoal?:MasterState
       const runtime=[...runtimes.values()].find(r=>r.state.minions.some(m=>m.id===sourceColumn?.spaceId));
       const minion=runtime?.state.minions.find(m=>m.id===sourceColumn?.spaceId);
       if(!minion)return;
+      const confirmDownload = runtime?.confirmDirectDownload(minion, source, item);
       const download:BrowserDownload={id:randomUUID(),filename,source:item.getURL(),status:'downloading',received:0,total:item.getTotalBytes()};
       if(runtime?.state.policy?.approvalMode==='full'){
         try{download.path=prepareDownloadPath(path.join(app.getPath('downloads'),'Tabinet'),runtime.state.id,minion.id,filename);item.setSavePath(download.path);}
@@ -1230,7 +1263,7 @@ export function registerMaster(owner:BrowserWindow, transferredGoal?:MasterState
       minion.downloads=[...(minion.downloads??[]),download];
       const update=()=>{download.received=item.getReceivedBytes();download.total=item.getTotalBytes();if(!['stopped','attention'].includes(minion.status))minion.activity=`${download.status==='completed'?'Downloaded':'Downloading'} ${filename}`;workspace.activity(minion);changed();};
       item.on('updated',(_event,state)=>{download.status=state==='interrupted'?'interrupted':'downloading';update();});
-      item.once('done',(_event,state)=>{download.status=state;if(state==='completed'){download.path=item.getSavePath();minion.evidence=[...(minion.evidence??[]),{url:download.source,label:'Downloaded file',value:download.path||filename,capturedAt:new Date().toISOString()}];}update();});
+      item.once('done',(_event,state)=>{download.status=state;if(state==='completed'){download.path=item.getSavePath();if(download.path)confirmDownload?.();minion.evidence=[...(minion.evidence??[]),{url:download.source,label:'Downloaded file',value:download.path||filename,capturedAt:new Date().toISOString()}];}update();});
     };
     downloadSessions.set(session,listener);session.on('will-download',listener);
   }

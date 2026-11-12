@@ -49,6 +49,15 @@ test('a capability checkpoint keeps the original inputs and refuses a changed or
     await assert.rejects(verifyCapabilityCheckpoint(afterRestart, goal, minion), /changed/);
     const uncertain = { ...afterRestart, effect: 'unknown' };
     await assert.rejects(verifyCapabilityCheckpoint(uncertain, goal, minion), /external action/);
+    await writeFile(file, 'part,price\nA,42\n');
+    const savedDownload = { retry: 'unsafe', delivery: 'delivered_verified',
+      verification: { scope: 'application_outcome', applicationCommit: 'verified' } };
+    assert.deepEqual(await verifyCapabilityCheckpoint(afterRestart, goal, { ...minion, receipts: [savedDownload] }), [file]);
+    const uncertainSubmission = { retry: 'unsafe', delivery: 'delivery_uncertain',
+      verification: { scope: 'none', applicationCommit: 'not_verified' } };
+    await assert.rejects(verifyCapabilityCheckpoint(afterRestart, goal, {
+      ...minion, receipts: [uncertainSubmission, savedDownload],
+    }), /external action/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

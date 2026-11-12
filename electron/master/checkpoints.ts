@@ -22,7 +22,10 @@ async function fingerprint(file: string, signal?: AbortSignal): Promise<string> 
 }
 
 function unresolvedEffect(minion: CheckpointMinion): boolean {
-  const receipt = minion.receipts?.at(-1);
+  const receipts = minion.receipts ?? [];
+  if (receipts.some(receipt => receipt.retry === 'unsafe' && receipt.delivery === 'delivery_uncertain'
+      && receipt.verification.applicationCommit !== 'verified')) return true;
+  const receipt = receipts.at(-1);
   return receipt?.retry === 'unsafe' && receipt.delivery !== 'not_delivered'
     && receipt.verification.applicationCommit !== 'verified';
 }
