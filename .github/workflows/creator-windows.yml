@@ -25,6 +25,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/creator-*-check.cjs
       - run: npm run package:win
+      - run: |
+          $version = node -p "require('./package.json').version"
+          node scripts/creator-managed-windows-smoke.cjs "release/$version/win-unpacked"
+      - run: node scripts/creator-local-resume-electron.cjs --handoff
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tabinetai-windows-validation

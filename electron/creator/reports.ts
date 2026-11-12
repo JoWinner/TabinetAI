@@ -50,6 +50,8 @@ export function creatorReports(goals: Iterable<MasterState>): CreatorReport[] {
         id: checkpoint.id, goalTitle, minionNumber,
         operation: checkpoint.request.operation, expectedOutput: checkpoint.request.expectedOutput,
         fileCount: checkpoint.inputs.length, events, localProposal, preparationError,
+        transferred: !closed && goal.handoffMinionId === checkpoint.minionId
+          && goal.minions.some((minion) => minion.creatorCheckpoint?.id === checkpoint.id),
         state: closed ? 'closed' : checkpoint.effect === 'unknown' ? 'needs-verification' : 'reported',
       });
     }

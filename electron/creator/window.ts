@@ -1,24 +1,38 @@
-import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, type IpcMainInvokeEvent } from 'electron';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { releaseClientFromEnvironment } from './release-client.cjs';
 import { createPackageStaging } from '../../tools/personal-launcher/staging.cjs';
 import { openSandboxTrial, sandboxAvailable } from '../../tools/personal-launcher/windows-sandbox.cjs';
+import { validateHandoff, type GoalHandoff } from './handoff';
 import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
+import type { MasterState } from '../../src/master/types';
 
 interface YardOptions {
   getReports: () => CreatorReport[];
   openGoal: (reportId: string) => void;
   applyLocalCapability?: (reportId: string, digest: string) => Promise<void>;
+  exportCheckpoint?: (reportId: string) => Promise<GoalHandoff>;
+  importCheckpoint?: (goal: MasterState) => void;
+  resumeCheckpoint?: (reportId: string) => Promise<void>;
 }
 
-export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal, applyLocalCapability }: YardOptions) {
+const checkpointFile = { name: 'TabinetAI checkpoint', extensions: ['tabinet-checkpoint'] };
+const maxCheckpointSize = 16 * 1024 * 1024;
+
+export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) {
+  const { getReports, openGoal, applyLocalCapability, exportCheckpoint, importCheckpoint } = options;
   let yard: BrowserWindow | undefined;
   let selectedReportId: string | undefined;
   let lastSnapshot = '';
   let selectionVersion = 0;
 
   function snapshot(): CreatorYardSnapshot {
-    return { reports: getReports(), selectedReportId, selectionVersion };
+    return { reports: getReports(), selectedReportId, selectionVersion, handoffAvailable: handoffAvailable() };
+  }
+
+  function handoffAvailable() {
+    return process.platform === 'win32' && !!exportCheckpoint && !!importCheckpoint && safeStorage.isEncryptionAvailable();
   }
 
   function changed() {
@@ -131,6 +145,44 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
     }
     return applyLocalCapability(reportId, digest);
   });
+  ipcMain.handle('creator-yard:export-checkpoint', async (event, reportId: unknown) => {
+    checkSender(event, yard);
+    const report = reportForJob(reportId);
+    if (!handoffAvailable() || !exportCheckpoint || report.state !== 'reported') {
+      throw new Error('This checkpoint cannot be exported.');
+    }
+    const { canceled, filePath } = await dialog.showSaveDialog(yard!, {
+      title: 'Export goal checkpoint', defaultPath: 'goal.tabinet-checkpoint', filters: [checkpointFile],
+    });
+    if (canceled || !filePath) return false;
+    const bytes = safeStorage.encryptString(JSON.stringify(await exportCheckpoint(report.id)));
+    if (bytes.length > maxCheckpointSize) throw new Error('This checkpoint exceeds the transfer size limit.');
+    await writeFile(filePath, bytes, { mode: 0o600 });
+    return true;
+  });
+  ipcMain.handle('creator-yard:import-checkpoint', async (event) => {
+    checkSender(event, yard);
+    if (!handoffAvailable() || !importCheckpoint) throw new Error('Checkpoint import is unavailable.');
+    const { canceled, filePaths } = await dialog.showOpenDialog(yard!, {
+      title: 'Import goal checkpoint', properties: ['openFile'], filters: [checkpointFile],
+    });
+    if (canceled || !filePaths[0]) return false;
+    const file = await lstat(filePaths[0]);
+    if (!file.isFile() || file.size > maxCheckpointSize) throw new Error('This checkpoint file is invalid.');
+    const bundle = JSON.parse(safeStorage.decryptString(await readFile(filePaths[0]))) as GoalHandoff;
+    const goal = await validateHandoff(bundle);
+    importCheckpoint(goal);
+    selectedReportId = bundle.reportId;
+    selectionVersion++;
+    changed();
+    return true;
+  });
+  ipcMain.handle('creator-yard:resume-checkpoint', (event, reportId: unknown) => {
+    checkSender(event, yard);
+    const report = reportForJob(reportId);
+    if (!options.resumeCheckpoint || !report.transferred) throw new Error('The imported assignment is unavailable.');
+    return options.resumeCheckpoint(report.id);
+  });
   ipcMain.handle('creator-yard:snapshot', (event) => {
     checkSender(event, yard);
     return snapshot();
@@ -147,7 +199,7 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

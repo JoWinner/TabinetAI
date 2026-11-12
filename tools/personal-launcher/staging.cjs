@@ -62,4 +62,4 @@ function createPackageStaging({ root, client }) {
   return { stage, verify };
 }
 
-module.exports = { createPackageStaging };
+module.exports = { createPackageStaging, archiveDigest };

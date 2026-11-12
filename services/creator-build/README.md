@@ -18,7 +18,7 @@ The release broker requires an authenticated installation principal from its cal
 
 The authenticated delivery server accepts a separate 32-byte enrollment token for each installation and stores only the token digest in its configuration. Keep the service on loopback behind a trusted HTTPS ingress for remote access. The server serves review metadata, accepts approval for an exact digest, and returns the approved manifest and archive through installation-scoped endpoints.
 
-A deployment still needs the isolated Windows runner, a managed signing key, an HTTPS ingress, and trusted Windows staging and readiness adapters. Wire those services before enabling delivery to users. Keep the install pointer, release keys, official publishing credentials, and live browser profiles outside the generated application.
+A deployment needs an isolated Windows runner, a managed signing key, and an HTTPS ingress. Keep the release keys, official publishing credentials, and live browser profiles outside the generated application.
 
 ## Reviewing a build in Creator’s Yard
 
@@ -31,13 +31,28 @@ Set these values for the TabinetAI main process through the installation's trust
 - TABINETAI_CREATOR_RELEASE_TOKEN is its 32-byte token encoded as unpadded base64url.
 - TABINETAI_CREATOR_PUBLIC_KEY_FILE points to the pinned Ed25519 public key in PEM format.
 
-The renderer receives the proposal and approval status. The client validates the signed approval against the installation, candidate ID, release ID, review record, and exact package digest. Approval is available in the Yard once configured. Activation still requires the trusted launcher integration.
+The renderer receives the proposal and approval status. The client validates the signed approval against the installation, candidate ID, release ID, review record, and exact package digest. Approval is available in the Yard once configured.
 
 ## Staging and opening a Windows trial
 
 After approval, choose **Stage approved build** in the Yard. TabinetAI streams the ZIP to a temporary directory in its own profile, verifies it against the signed SHA-256 digest, and publishes the staged directory atomically. The archive is verified again before launch.
 
-**Open isolated trial** is available on a Windows host with Windows Sandbox. The sandbox maps the staged directory read-only and verifies the archive in the guest before extraction. The trial uses a fresh guest profile with networking, clipboard, audio, video, and printer sharing disabled. Starting the sandbox does not promote the build or transfer a live goal. Production activation, rollback integration, and Minion continuation still require the trusted runner and verified handoff.
+**Open isolated trial** is available on a Windows host with Windows Sandbox. The sandbox maps the staged directory read-only and verifies the archive in the guest before extraction. The trial uses a fresh guest profile with networking, clipboard, audio, video, and printer sharing disabled.
+
+## Activating a managed Windows installation
+
+Run the trusted launcher from an official checkout with Node 22. Give it an operator-owned JSON configuration with absolute paths for `root`, `staging`, and `publicKeyFile`, plus the enrolled `installationId`. The staging directory is the `personal-releases` subdirectory of the official TabinetAI profile. Use a local NTFS volume for managed state.
+
+```powershell
+node tools/personal-launcher/cli.cjs C:/tabinet/launcher.json activate <candidate-id> <package-sha256>
+node tools/personal-launcher/cli.cjs C:/tabinet/launcher.json status
+node tools/personal-launcher/cli.cjs C:/tabinet/launcher.json launch
+node tools/personal-launcher/cli.cjs C:/tabinet/launcher.json rollback
+```
+
+Use the candidate ID and SHA-256 shown in the Yard's Build details. Activation checks the signed approval and probes the unpacked app in a fresh profile. It records the new selection only when the browser workspace renders and the process exits successfully. Rollback rechecks the previous retained archive and selects its own profile. The launcher commands are separate from the Yard. The launch command runs under the current Windows account. For OS-level isolation, run personal builds under a dedicated Windows account or in a VM.
+
+In the originating Yard, open a waiting report and choose **Export checkpoint**. In the receiving version, choose **Import checkpoint** under Reports and review the waiting Minion before continuing. The checkpoint is encrypted for the current Windows account. It carries approved file references and saved assignment progress. Browser sessions and provider settings stay in their profiles. A changed input or an unresolved external action blocks continuation.
 
 ## Resuming with a local capability
 

@@ -25,12 +25,14 @@ export interface CreatorReport {
   events: CreatorLogEntry[];
   localProposal?: LocalCapabilityProposal;
   preparationError?: string;
+  transferred?: boolean;
 }
 
 export interface CreatorYardSnapshot {
   reports: CreatorReport[];
   selectedReportId?: string;
   selectionVersion: number;
+  handoffAvailable?: boolean;
 }
 
 export interface CreatorProposal {
@@ -58,6 +60,9 @@ export interface CreatorYardAPI {
   onChange(listener: (snapshot: CreatorYardSnapshot) => void): () => void;
   goToGoal(reportId: string): Promise<void>;
   applyLocalCapability(reportId: string, digest: string): Promise<void>;
+  exportCheckpoint(reportId: string): Promise<boolean>;
+  importCheckpoint(): Promise<boolean>;
+  resumeCheckpoint(reportId: string): Promise<void>;
 }
 
 declare global {

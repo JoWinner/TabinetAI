@@ -240,7 +240,6 @@ const handleClearIncognitoSession = async (columnId: string) => {
         "filesystem",
         "localstorage",
         "shadercache",
-        "websql",
         "serviceworkers",
         "cachestorage",
         "indexdb",

@@ -2,6 +2,7 @@ import { protectAppNavigation } from './master/preview-security';
 import './profile';
 import { app, BrowserWindow, ipcMain, shell, IpcMainEvent } from "electron";
 import path from "node:path";
+import { writeFileSync } from "node:fs";
 import electronStore from "electron-store";
 import { registerIPCHandlers } from "./IPC/IPCHandlers";
 import { registerMissions } from "./mission/runtime";
@@ -29,9 +30,15 @@ let win: BrowserWindow | null;
 
 // 🚧 Use ['ENV_NAME'] avoid vite:define plugin - Vite@2.x
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
+const probeFile = process.env.TABINETAI_BOOT_PROBE_FILE;
+const probeNonce = process.env.TABINETAI_BOOT_PROBE_NONCE;
+const bootProbe = app.isPackaged && !!probeFile && path.isAbsolute(probeFile)
+  && !!probeNonce && /^[a-f0-9]{64}$/.test(probeNonce);
+if (bootProbe) app.disableHardwareAcceleration();
 
 function createWindow() {
   win = new BrowserWindow({
+    show: !bootProbe,
     width: 1380,
     height: 900,
     minWidth: 860,
@@ -61,6 +68,26 @@ function createWindow() {
   protectAppNavigation(win.webContents);
   registerMissions(win);
   const master = registerMaster(win);
+  if (bootProbe) {
+    win.webContents.once('render-process-gone', () => app.exit(1));
+    const contents = win.webContents;
+    win.once('ready-to-show', async () => {
+      try {
+        const mounted = await contents.executeJavaScript(
+          'new Promise(resolve => { const root = document.querySelector("#root"); '
+          + 'if (!root || root.firstElementChild) { resolve(!!root?.firstElementChild); return; } '
+          + 'const watch = new MutationObserver(() => { if (root.firstElementChild) { watch.disconnect(); resolve(true); } }); '
+          + 'watch.observe(root, { childList: true }); setTimeout(() => { watch.disconnect(); resolve(false); }, 5000); })',
+        );
+        if (!mounted) throw new Error('The browser workspace did not render.');
+        writeFileSync(probeFile, probeNonce, { flag: 'wx', flush: true });
+        app.quit();
+      } catch (error) {
+        console.error('Could not report personal build readiness:', error);
+        app.exit(1);
+      }
+    });
+  }
 
   win.webContents.on('did-attach-webview', (_event, guest) => {
     const keepWebNavigationInside=(event:Electron.Event,url:string)=>{
@@ -123,7 +150,10 @@ function createWindow() {
     win.loadURL(VITE_DEV_SERVER_URL);
   } else {
     // win.loadFile('dist/index.html')
-    win.loadFile(path.join(process.env.DIST, "index.html"));
+    void win.loadFile(path.join(process.env.DIST, "index.html")).catch((error) => {
+      console.error('Could not load the browser workspace:', error);
+      if (bootProbe) app.exit(1);
+    });
   }
 
   win.on("closed", () => {
@@ -175,7 +205,9 @@ function createWindow() {
   // Lab builds are distributed separately and do not use the legacy update feed.
 }
 
-app
+const managedInstance = process.env.TABINETAI_MANAGED_INSTANCE === '1';
+if (managedInstance && !app.requestSingleInstanceLock()) app.quit();
+else app
   .whenReady()
   .then(() => {
     try {

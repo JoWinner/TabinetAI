@@ -46,9 +46,14 @@ function Timeline({ report }: { report: CreatorReport }) {
   );
 }
 
-function ReportDetail({ report, showProposals }: { report: CreatorReport; showProposals: () => void }) {
+function ReportDetail({ report, showProposals, handoffAvailable }: {
+  report: CreatorReport; showProposals: () => void; handoffAvailable: boolean;
+}) {
   const [error, setError] = useState('');
   const [applying, setApplying] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const proposal = report.localProposal;
   const applied = report.events.some((event) => event.kind === 'capability-applied');
   async function apply(digest: string) {
@@ -57,6 +62,20 @@ function ReportDetail({ report, showProposals }: { report: CreatorReport; showPr
     try { await window.creatorYard.applyLocalCapability(report.id, digest); }
     catch { setError('This capability could not be applied. Check that the saved inputs and goal are still current.'); }
     finally { setApplying(false); }
+  }
+  async function exportGoal() {
+    setError('');
+    setExporting(true);
+    try { setExported(await window.creatorYard.exportCheckpoint(report.id)); }
+    catch { setError('The checkpoint could not be exported. Wait for this goal to finish its active work and check the saved inputs.'); }
+    finally { setExporting(false); }
+  }
+  async function resume() {
+    setError('');
+    setResuming(true);
+    try { await window.creatorYard.resumeCheckpoint(report.id); }
+    catch { setError('The Minion could not resume. Check that the saved inputs are still available and open the goal for details.'); }
+    finally { setResuming(false); }
   }
   return (
     <article className="yard-detail" aria-label="Report detail">
@@ -73,6 +92,7 @@ function ReportDetail({ report, showProposals }: { report: CreatorReport; showPr
       {report.state === 'needs-verification' && (
         <p className="yard-notice">Verify the outcome of the previous external action before this work can continue.</p>
       )}
+      {report.transferred && <p className="yard-notice">This checkpoint was imported. You may need to sign in again when the Minion opens its page.</p>}
 
       <section className="yard-block">
         <h3>Expected result</h3>
@@ -90,7 +110,7 @@ function ReportDetail({ report, showProposals }: { report: CreatorReport; showPr
         </ul>
         <p>Checked output has {proposal.dataRows} data rows and {proposal.removedRows} duplicates removed.</p>
       </section>}
-      {!proposal && report.state !== "needs-verification" && <PrivateBuildReport report={report} showProposals={showProposals} />}
+      {!proposal && !report.transferred && report.state !== "needs-verification" && <PrivateBuildReport report={report} showProposals={showProposals} />}
       <section className="yard-block">
         <h3>Activity</h3>
         <Timeline report={report} />
@@ -98,15 +118,26 @@ function ReportDetail({ report, showProposals }: { report: CreatorReport; showPr
 
       <footer className="yard-detail-footer">
         {error && <p role="alert">{error}</p>}
+        {exported && <p role="status">Checkpoint saved. Import it from Reports in the receiving version.</p>}
         {proposal && report.state === 'reported' && (
           <button className="yard-primary" disabled={applying} onClick={() => void apply(proposal.plan.digest)}>
             {applying ? 'Applying capability…' : 'Approve and continue'}
           </button>
         )}
-        <button className={proposal && report.state === 'reported' ? 'yard-link' : 'yard-primary'} onClick={() => {
+        {report.transferred && !proposal && (
+          <button className="yard-primary" disabled={resuming} onClick={() => void resume()}>
+            {resuming ? 'Resuming…' : 'Resume Minion'}
+          </button>
+        )}
+        <button className={(proposal && report.state === 'reported') || report.transferred ? 'yard-link' : 'yard-primary'} onClick={() => {
           setError('');
           void window.creatorYard.goToGoal(report.id).catch(() => setError('The originating goal could not open.'));
         }}>Go to goal <ArrowUpRight size={16} aria-hidden="true" /></button>
+        {handoffAvailable && report.state === 'reported' && !report.transferred && (
+          <button className="yard-link" disabled={exporting || applying} onClick={() => void exportGoal()}>
+            {exporting ? 'Exporting…' : 'Export checkpoint'}
+          </button>
+        )}
       </footer>
     </article>
   );
@@ -142,6 +173,9 @@ export default function CreatorYard() {
   const [selectedId, setSelectedId] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [handoffAvailable, setHandoffAvailable] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState('');
   const lastSelection = useRef(0);
 
   useEffect(() => {
@@ -153,6 +187,7 @@ export default function CreatorYard() {
       if (!active) return;
       setFailed(false);
       setReports(snapshot.reports);
+      setHandoffAvailable(snapshot.handoffAvailable === true);
       if (snapshot.selectedReportId && snapshot.selectionVersion > lastSelection.current) {
         lastSelection.current = snapshot.selectionVersion;
         setSelectedId(snapshot.selectedReportId);
@@ -171,6 +206,21 @@ export default function CreatorYard() {
 
   const selected = reports?.find((report) => report.id === selectedId) ?? reports?.[0];
   const select = (id: string) => { setSelectedId(id); setSection('reports'); };
+  async function importGoal() {
+    setImporting(true);
+    setImportError('');
+    try { await window.creatorYard.importCheckpoint(); }
+    catch (error) { setImportError(error instanceof Error ? error.message.split("': ").at(-1)! : 'The checkpoint could not be imported.'); }
+    finally { setImporting(false); }
+  }
+  const importControl = handoffAvailable && (
+    <>
+      <button className="yard-link yard-refresh" disabled={importing} onClick={() => void importGoal()}>
+        {importing ? 'Importing…' : 'Import checkpoint'}
+      </button>
+      {importError && <p role="alert">{importError}</p>}
+    </>
+  );
 
   return (
     <div className="yard">
@@ -193,7 +243,7 @@ export default function CreatorYard() {
         : section === 'reports' && selected ? (
           <main className="yard-main yard-split">
             <aside className="yard-rail" aria-labelledby="yard-reports-title">
-              <div className="yard-rail-heading"><h2 id="yard-reports-title">Reports</h2></div>
+              <div className="yard-rail-heading"><h2 id="yard-reports-title">Reports</h2>{importControl}</div>
               <ul className="yard-reports">
                 {reports.map((report) => (
                   <li key={report.id}>
@@ -206,13 +256,14 @@ export default function CreatorYard() {
                 ))}
               </ul>
             </aside>
-            <ReportDetail key={selected.id} report={selected} showProposals={() => setSection('proposals')} />
+            <ReportDetail key={selected.id} report={selected} handoffAvailable={handoffAvailable} showProposals={() => setSection('proposals')} />
           </main>
         ) : (
           <main className="yard-main yard-split">
             <aside className="yard-rail"><div className="yard-rail-heading">
               <h2>Reports</h2>
               <p>Missing capabilities reported by Leader.</p>
+              {importControl}
             </div></aside>
             <div className="yard-empty yard-empty-pane">
               <ClipboardList size={30} aria-hidden="true" />

@@ -15,8 +15,9 @@ import { defaultLimits, defaultPolicy, validateLimits, restoreLimits, validatePo
 import * as desktop from './desktop';
 import { prepareSpace, spacePartition } from './spaces';
 import { exportGoal } from './export';
-import { createCapabilityCheckpoint, readCapabilityInputs, requeueCapabilityDependents } from './checkpoints';
+import { createCapabilityCheckpoint, readCapabilityInputs, requeueCapabilityDependents, verifyCapabilityCheckpoint } from './checkpoints';
 import { buildLocalCsvPlan, runLocalCsvPlan } from '../creator/local-csv';
+import { exportCheckpoint } from '../creator/handoff';
 import { closeCreatorReports, creatorReports, saveCreatorReport } from '../creator/reports';
 import { registerCreatorYard } from '../creator/window';
 import { ArtifactStore } from './artifacts';
@@ -303,6 +304,7 @@ export class MasterRuntime {
     this.creatorWork?.abort();
     closeCreatorReports(this.state, 'goal-revised');
     this.state.creatorRevision = randomUUID();
+    this.state.handoffMinionId = undefined;
     this.message('You',text);
     if(attachments.length)this.state.messages=this.state.messages.map((m,i)=>i===this.state.messages.length-1?{...m,attachments}:m);
     this.status('understanding','Master is detailing your goal…');
@@ -394,16 +396,45 @@ export class MasterRuntime {
   async retry(ids?:string[]):Promise<void> {
     if(runningStages.includes(this.state.stage))throw Error('Stop this goal before retrying assignments.');
     if(ids!==undefined&&(!Array.isArray(ids)||ids.some(id=>typeof id!=='string')))throw Error('Choose the Minions to retry.');
-    const selected=this.state.minions.filter(m=>(!ids||ids.includes(m.id))&&['attention','stopped','manual'].includes(m.status));
+    const transferred = this.state.handoffMinionId;
+    const selected=this.state.minions.filter(m=>(!transferred || transferred===m.id)&&(!ids||ids.includes(m.id))&&['attention','stopped','manual'].includes(m.status));
     if(!selected.length)throw Error('No unfinished Minions were selected.');
     await this.execution;
+    if (transferred) {
+      const [minion] = selected;
+      const checkpoint = minion.creatorCheckpoint;
+      const revision = this.state.creatorRevision;
+      if (!checkpoint || !revision) throw Error('The imported checkpoint is unavailable.');
+      await verifyCapabilityCheckpoint(checkpoint, { id: this.state.id, revision }, minion);
+      if (this.state.handoffMinionId !== transferred || this.state.creatorRevision !== revision
+          || minion.creatorCheckpoint !== checkpoint || runningStages.includes(this.state.stage)) {
+        throw Error('The imported assignment changed before it could continue.');
+      }
+      this.state.handoffMinionId = undefined;
+      requeueCapabilityDependents(this.state.minions, minion.number);
+    }
     this.abort?.abort();this.abort=new AbortController();const revision=++this.revision;
     this.creatorWork?.abort();
     closeCreatorReports(this.state, 'minion-retried', new Set(selected.map((minion) => minion.id)));
-    for(const m of selected){m.status='waiting';m.activity='Ready to retry from the current page';if(!m.creatorOutputId){m.steps=0;m.result='';}m.creatorCheckpoint=undefined;m.attempts=(m.attempts??0)+1;this.last.delete(m.id);this.feedback.delete(m.id);this.recoveries.delete(m.id);this.completionChecks.delete(m.id);this.manual.delete(m.id);this.workspace.activity(m);}
+    for (const minion of selected) {
+      minion.status = 'waiting';
+      minion.activity = transferred ? 'Continuing the imported assignment' : 'Ready to retry from the current page';
+      if (!minion.creatorOutputId && !transferred) {
+        minion.steps = 0;
+        minion.result = '';
+      }
+      minion.creatorCheckpoint = undefined;
+      minion.attempts = (minion.attempts ?? 0) + 1;
+      this.last.delete(minion.id);
+      this.feedback.delete(minion.id);
+      this.recoveries.delete(minion.id);
+      this.completionChecks.delete(minion.id);
+      this.manual.delete(minion.id);
+      this.workspace.activity(minion);
+    }
     this.state.error=undefined;this.state.summary=undefined;this.state.streaming=undefined;
     this.message('Master',`Retrying ${selected.length} unfinished assignment${selected.length===1?'':'s'}. Completed findings are kept.`);
-    this.status('creating','Preparing to continue your unfinished work…');this.beginRun(revision,this.abort.signal);
+    this.status('creating','Preparing to continue your unfinished work…');this.beginRun(revision,this.abort.signal,!!transferred);
   }
   async applyLocalCapability(reportId: string, digest: string): Promise<void> {
     if (this.creatorWork) throw Error('A Creator tool is already running for this goal.');
@@ -445,6 +476,7 @@ export class MasterRuntime {
       this.state.creatorReports = this.state.creatorReports?.map((entry) =>
         entry.checkpoint.id === reportId ? { ...entry, closedAt: savedAt, closeReason: 'capability-applied' } : entry);
       minion.creatorCheckpoint = undefined;
+      if (this.state.handoffMinionId === minion.id) this.state.handoffMinionId = undefined;
       minion.creatorOutputId = artifact.id;
       minion.result = 'Creator saved ' + artifact.name + ' with ' + result.dataRows + ' data rows.';
       minion.evidence = [...(minion.evidence ?? []), {
@@ -1184,6 +1216,25 @@ export function registerMaster(owner:BrowserWindow):MasterRuntime{
       if (!runtime) throw new Error('That Creator proposal is unavailable.');
       canRun(runtime);
       return runtime.applyLocalCapability(reportId, digest);
+    },
+    exportCheckpoint: (reportId) => {
+      const runtime = [...runtimes.values()].find(({ state }) => state.creatorReports?.some((entry) => entry.checkpoint.id === reportId));
+      if (!runtime) throw Error('That goal is unavailable.');
+      return exportCheckpoint(runtime.state, reportId);
+    },
+    importCheckpoint: (goal) => {
+      if (runtimes.has(goal.id)) throw Error('This goal already exists in this version.');
+      if (runtimes.size >= 40) throw Error('Remove an older goal from History before importing.');
+      const runtime = create(goal);
+      select(runtime.state.id);
+      persist();
+    },
+    resumeCheckpoint: (reportId) => {
+      const runtime = [...runtimes.values()].find(({ state }) => state.handoffMinionId
+        && state.minions.some((entry) => entry.id === state.handoffMinionId && entry.creatorCheckpoint?.id === reportId));
+      if (!runtime || !runtime.state.handoffMinionId) throw Error('The imported assignment is unavailable.');
+      canRun(runtime);
+      return runtime.retry([runtime.state.handoffMinionId]);
     },
   });
   const canRun=(target=current())=>{
