@@ -1,4 +1,4 @@
-import type { CreatorReportEnd } from '../creator/types';
+import type { CreatorReportEnd, LocalCapabilityProposal } from '../creator/types';
 
 export type DeviceView = 'desktop' | 'laptop' | 'tablet' | 'mobile';
 export interface Attachment { id: string; name: string; size: number; mime: string; text?: string; dataUrl?: string }
@@ -30,7 +30,10 @@ export interface ActionReceipt {
 export interface ObservationCompleteness { complete: boolean; scope: 'page' | 'desktop'; reasons: string[]; framesObserved?: number; framesTotal?: number; controlsObserved?: number }
 export interface BrowserProgress { clicks:number; scrolls:number; recent:{action:'click'|'scroll';at:string;url:string;target?:string;destination?:string;fromY?:number;toY?:number}[] }
 export interface MasterPlan { title: string; explanation: string; intents: Intent[]; createBoard: boolean }
-export interface CapabilityRequest { operation: string; expectedOutput: string; downloadIds: string[] }
+export interface CapabilityRequest {
+  operation: string; expectedOutput: string; downloadIds: string[];
+  localCsv?: { normalizeHeaders: boolean; deduplicateRows: boolean };
+}
 export interface CapabilityCheckpoint {
   version: 1; id: string; createdAt: string; goalId: string; goalRevision: string; minionId: string;
   columnId?: string; steps: number; request: CapabilityRequest; inputs: { id: string; digest: string }[];
@@ -39,13 +42,14 @@ export interface CapabilityCheckpoint {
 export interface SavedCreatorReport {
   checkpoint: CapabilityCheckpoint; goalTitle: string; minionNumber: number;
   closedAt?: string; closeReason?: CreatorReportEnd;
+  localProposal?: LocalCapabilityProposal; preparationError?: string;
 }
 export type MinionStatus = 'waiting' | 'opening' | 'working' | 'asking' | 'manual' | 'done' | 'attention' | 'stopped';
 export interface VerificationProgress { candidate:string; reason:string; reviewedAt:string; evidenceKey:string; steps:string[]; recheck?:boolean }
-export interface Minion { id: string; number: number; intent: Intent; columnId?: string; status: MinionStatus; activity: string; result: string; steps: number; visited: string[]; evidence?: SourceEvidence[]; receipts?:ActionReceipt[]; browserProgress?:BrowserProgress; attempts?: number; downloads?: BrowserDownload[]; uploads?: BrowserUpload[]; verification?: VerificationProgress; creatorCheckpoint?: CapabilityCheckpoint }
+export interface Minion { id: string; number: number; intent: Intent; columnId?: string; status: MinionStatus; activity: string; result: string; steps: number; visited: string[]; evidence?: SourceEvidence[]; receipts?:ActionReceipt[]; browserProgress?:BrowserProgress; attempts?: number; downloads?: BrowserDownload[]; uploads?: BrowserUpload[]; verification?: VerificationProgress; creatorCheckpoint?: CapabilityCheckpoint; creatorOutputId?: string; blockedByDependency?: boolean }
 export type MasterStage = 'idle' | 'understanding' | 'clarifying' | 'approval' | 'creating' | 'working' | 'summarizing' | 'paused' | 'finished' | 'attention' | 'stopped';
 export interface Approval { id: string; minionId: string; description: string; sensitive?: boolean }
-export interface MasterState { id: string; creatorRevision?: string; creatorReports?: SavedCreatorReport[]; stage: MasterStage; messages: MasterMessage[]; plan?: MasterPlan; minions: Minion[]; previousFindings?: Minion[]; activity: string; calls: number; sharedDecisions: number; localReuses?: number; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens: number }; approval?: Approval; connection: string; error?: string; streaming?: string; summary?: string; updatedAt?: string; limits?: RunLimits; limitsVersion?: number; policy?: BrowserPolicy; estimatedCost?: number; goals?: GoalSummary[] }
+export interface MasterState { id: string; creatorRevision?: string; creatorReports?: SavedCreatorReport[]; runStartedAt?: number; stage: MasterStage; messages: MasterMessage[]; plan?: MasterPlan; minions: Minion[]; previousFindings?: Minion[]; activity: string; calls: number; sharedDecisions: number; localReuses?: number; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens: number }; approval?: Approval; connection: string; error?: string; streaming?: string; summary?: string; updatedAt?: string; limits?: RunLimits; limitsVersion?: number; policy?: BrowserPolicy; estimatedCost?: number; goals?: GoalSummary[] }
 export type BrowserAction =
   | { type: 'capture'; fields: { label: string; selector: string; attribute?: 'text' | 'href' | 'content' }[]; finish: boolean }
   | { type: 'navigate'; url: string }

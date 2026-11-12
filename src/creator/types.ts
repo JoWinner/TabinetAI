@@ -1,7 +1,16 @@
-export type CreatorReportEnd = 'goal-revised' | 'goal-stopped' | 'minion-retried';
+export type CreatorReportEnd = 'goal-revised' | 'goal-stopped' | 'minion-retried' | 'capability-applied';
+
+export type LocalCsvOperation = 'normalize-headers' | 'combine-rows' | 'deduplicate-rows';
+export interface LocalCsvPlan { version: 1; digest: string; operations: LocalCsvOperation[] }
+export interface LocalCapabilityProposal {
+  plan: LocalCsvPlan;
+  checkedAt: string;
+  dataRows: number;
+  removedRows: number;
+}
 
 export interface CreatorLogEntry {
-  kind: 'reported' | CreatorReportEnd;
+  kind: 'reported' | 'capability-proposed' | CreatorReportEnd;
   at: string;
 }
 
@@ -14,6 +23,8 @@ export interface CreatorReport {
   fileCount: number;
   state: 'reported' | 'needs-verification' | 'closed';
   events: CreatorLogEntry[];
+  localProposal?: LocalCapabilityProposal;
+  preparationError?: string;
 }
 
 export interface CreatorYardSnapshot {
@@ -38,6 +49,7 @@ export interface CreatorYardAPI {
   snapshot(): Promise<CreatorYardSnapshot>;
   onChange(listener: (snapshot: CreatorYardSnapshot) => void): () => void;
   goToGoal(reportId: string): Promise<void>;
+  applyLocalCapability(reportId: string, digest: string): Promise<void>;
 }
 
 declare global {

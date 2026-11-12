@@ -38,3 +38,9 @@ The renderer receives the proposal and approval status. The client validates the
 After approval, choose **Stage approved build** in the Yard. TabinetAI streams the ZIP to a temporary directory in its own profile, verifies it against the signed SHA-256 digest, and publishes the staged directory atomically. The archive is verified again before launch.
 
 **Open isolated trial** is available on a Windows host with Windows Sandbox. The sandbox maps the staged directory read-only and verifies the archive in the guest before extraction. The trial uses a fresh guest profile with networking, clipboard, audio, video, and printer sharing disabled. Starting the sandbox does not promote the build or transfer a live goal. Production activation, rollback integration, and Minion continuation still require the trusted runner and verified handoff.
+
+## Resuming with a local capability
+
+Leader can request a local CSV capability for two or more completed downloads. Creator composes the requested column normalization, row combination, and duplicate removal operations, then checks the actual inputs before presenting the proposal in the report. The proposal is bound to the exact goal revision, Minion, and input digests.
+
+**Approve and continue** rechecks the saved inputs, saves the result as a goal artifact, and puts the same Minion back in the work queue. Completed siblings are preserved. Dependent Minions wait for normal completion checks. The local tool cannot make external changes, and a checkpoint with an uncertain external effect still requires reconciliation. This pilot supports UTF-8 CSV files with matching columns. Personal application builds still need a separate production activation and run handoff path.

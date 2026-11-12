@@ -8,9 +8,10 @@ import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../
 interface YardOptions {
   getReports: () => CreatorReport[];
   openGoal: (reportId: string) => void;
+  applyLocalCapability?: (reportId: string, digest: string) => Promise<void>;
 }
 
-export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal }: YardOptions) {
+export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal, applyLocalCapability }: YardOptions) {
   let yard: BrowserWindow | undefined;
   let selectedReportId: string | undefined;
   let lastSnapshot = '';
@@ -104,6 +105,13 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
     const staged = await packageStaging().verify(proposal);
     await openSandboxTrial(staged);
   });
+  ipcMain.handle('creator-yard:apply-local-capability', (event, reportId: unknown, digest: unknown) => {
+    checkSender(event, yard);
+    if (!applyLocalCapability || typeof reportId !== 'string' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) {
+      throw new Error('Choose a reviewed Creator proposal.');
+    }
+    return applyLocalCapability(reportId, digest);
+  });
   ipcMain.handle('creator-yard:snapshot', (event) => {
     checkSender(event, yard);
     return snapshot();
@@ -120,7 +128,7 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

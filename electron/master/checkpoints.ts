@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import type { CapabilityCheckpoint, CapabilityRequest, Minion } from '../../src/master/types';
 
 type GoalIdentity = { id: string; revision: string };
@@ -42,9 +42,7 @@ export async function createCapabilityCheckpoint(
   };
 }
 
-export async function verifyCapabilityCheckpoint(
-  checkpoint: CapabilityCheckpoint, goal: GoalIdentity, minion: CheckpointMinion, signal?: AbortSignal,
-): Promise<string[]> {
+function validateCheckpoint(checkpoint: CapabilityCheckpoint, goal: GoalIdentity, minion: CheckpointMinion): void {
   if (checkpoint.version !== 1 || checkpoint.goalId !== goal.id || checkpoint.goalRevision !== goal.revision
       || checkpoint.minionId !== minion.id || checkpoint.steps !== minion.steps) {
     throw new Error('This capability report belongs to an earlier goal revision.');
@@ -52,9 +50,46 @@ export async function verifyCapabilityCheckpoint(
   if (checkpoint.effect !== 'none' || unresolvedEffect(minion)) {
     throw new Error('Verify the outcome of the previous external action before continuing.');
   }
+}
+
+export async function verifyCapabilityCheckpoint(
+  checkpoint: CapabilityCheckpoint, goal: GoalIdentity, minion: CheckpointMinion, signal?: AbortSignal,
+): Promise<string[]> {
+  validateCheckpoint(checkpoint, goal, minion);
   return Promise.all(checkpoint.inputs.map(async ({ id, digest }) => {
     const file = inputPath(minion, id);
     if (await fingerprint(file, signal) !== digest) throw new Error('A saved input has changed.');
     return file;
   }));
+}
+
+export async function readCapabilityInputs(
+  checkpoint: CapabilityCheckpoint, goal: GoalIdentity, minion: CheckpointMinion, signal: AbortSignal,
+): Promise<Buffer[]> {
+  validateCheckpoint(checkpoint, goal, minion);
+  return Promise.all(checkpoint.inputs.map(async ({ id, digest }) => {
+    const file = inputPath(minion, id);
+    if (!(await lstat(file)).isFile()) throw new Error('The saved input is not a regular file.');
+    const bytes = await readFile(file, { signal });
+    if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('A saved input has changed.');
+    return bytes;
+  }));
+}
+
+export function requeueCapabilityDependents(minions: Minion[], resumedNumber: number): void {
+  const numbers = [resumedNumber];
+  const visited = new Set(numbers);
+  for (const upstream of numbers) {
+    for (const minion of minions) {
+      if (visited.has(minion.number) || !minion.intent.dependsOn?.includes(upstream)) continue;
+      const waiting = minion.status === 'waiting';
+      const blocked = minion.status === 'attention' && minion.blockedByDependency;
+      const interrupted = minion.status === 'stopped' && minion.activity === 'Interrupted when Tabinet closed';
+      if (!waiting && !blocked && !interrupted) continue;
+      minion.status = 'waiting';
+      minion.activity = 'Waiting for the required assignment';
+      visited.add(minion.number);
+      numbers.push(minion.number);
+    }
+  }
 }

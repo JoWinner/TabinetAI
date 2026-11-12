@@ -16,6 +16,8 @@ const eventLabels: Record<CreatorLogEntry['kind'], string> = {
   'goal-revised': 'The goal was revised',
   'goal-stopped': 'The goal was stopped',
   'minion-retried': 'The Minion was retried',
+  'capability-proposed': 'Creator verified a local capability',
+  'capability-applied': 'Creator saved the output for the waiting Minion',
 };
 
 const statusLabels: Record<CreatorReport['state'], string> = {
@@ -45,6 +47,16 @@ function Timeline({ report }: { report: CreatorReport }) {
 
 function ReportDetail({ report }: { report: CreatorReport }) {
   const [error, setError] = useState('');
+  const [applying, setApplying] = useState(false);
+  const proposal = report.localProposal;
+  const applied = report.events.some((event) => event.kind === 'capability-applied');
+  async function apply(digest: string) {
+    setError('');
+    setApplying(true);
+    try { await window.creatorYard.applyLocalCapability(report.id, digest); }
+    catch { setError('This capability could not be applied. Check that the saved inputs and goal are still current.'); }
+    finally { setApplying(false); }
+  }
   return (
     <article className="yard-detail" aria-label="Report detail">
       <header className="yard-detail-heading">
@@ -54,7 +66,7 @@ function ReportDetail({ report }: { report: CreatorReport }) {
       </header>
 
       <dl className="yard-facts">
-        <div><dt>Status</dt><dd className="yard-status" data-state={report.state}>{statusLabels[report.state]}</dd></div>
+        <div><dt>Status</dt><dd className="yard-status" data-state={report.state}>{applied ? 'Applied' : statusLabels[report.state]}</dd></div>
         <div><dt>Saved inputs</dt><dd>{report.fileCount} {report.fileCount === 1 ? 'file' : 'files'}</dd></div>
       </dl>
       {report.state === 'needs-verification' && (
@@ -66,6 +78,17 @@ function ReportDetail({ report }: { report: CreatorReport }) {
         <p>{report.expectedOutput}</p>
       </section>
 
+      {report.preparationError && <p className="yard-notice">{report.preparationError}</p>}
+      {proposal && <section className="yard-block">
+        <h3>Local capability</h3>
+        <ul className="yard-verification">
+          {proposal.plan.operations.map((operation) => <li key={operation}>{
+            operation === 'normalize-headers' ? 'Normalize column names'
+              : operation === 'deduplicate-rows' ? 'Remove identical rows' : 'Combine rows into one CSV'
+          }</li>)}
+        </ul>
+        <p>Checked output has {proposal.dataRows} data rows and {proposal.removedRows} duplicates removed.</p>
+      </section>}
       <section className="yard-block">
         <h3>Activity</h3>
         <Timeline report={report} />
@@ -73,7 +96,12 @@ function ReportDetail({ report }: { report: CreatorReport }) {
 
       <footer className="yard-detail-footer">
         {error && <p role="alert">{error}</p>}
-        <button className="yard-primary" onClick={() => {
+        {proposal && report.state === 'reported' && (
+          <button className="yard-primary" disabled={applying} onClick={() => void apply(proposal.plan.digest)}>
+            {applying ? 'Applying capability…' : 'Approve and continue'}
+          </button>
+        )}
+        <button className={proposal && report.state === 'reported' ? 'yard-link' : 'yard-primary'} onClick={() => {
           setError('');
           void window.creatorYard.goToGoal(report.id).catch(() => setError('The originating goal could not open.'));
         }}>Go to goal <ArrowUpRight size={16} aria-hidden="true" /></button>

@@ -15,7 +15,8 @@ import { defaultLimits, defaultPolicy, validateLimits, restoreLimits, validatePo
 import * as desktop from './desktop';
 import { prepareSpace, spacePartition } from './spaces';
 import { exportGoal } from './export';
-import { createCapabilityCheckpoint } from './checkpoints';
+import { createCapabilityCheckpoint, readCapabilityInputs, requeueCapabilityDependents } from './checkpoints';
+import { buildLocalCsvPlan, runLocalCsvPlan } from '../creator/local-csv';
 import { closeCreatorReports, creatorReports, saveCreatorReport } from '../creator/reports';
 import { registerCreatorYard } from '../creator/window';
 import { ArtifactStore } from './artifacts';
@@ -106,7 +107,12 @@ export function validateAction(raw:unknown,userProvidedUrls:string[]=[]):Browser
     case 'requestCapability': {
       const ids = a.downloadIds;
       if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id || id.length > 100)) throw Error('Choose completed downloads for this report.');
-      return {type:'requestCapability',operation:text('operation',240),expectedOutput:text('expectedOutput',2000),downloadIds:ids};
+      const local = a.localCsv as Record<string, unknown> | undefined;
+      if (local !== undefined && (!local || typeof local.normalizeHeaders !== 'boolean' || typeof local.deduplicateRows !== 'boolean')) {
+        throw Error('Choose explicit options for the local CSV proposal.');
+      }
+      const localCsv = local ? { normalizeHeaders: local.normalizeHeaders === true, deduplicateRows: local.deduplicateRows === true } : undefined;
+      return {type:'requestCapability',operation:text('operation',240),expectedOutput:text('expectedOutput',2000),downloadIds:ids,localCsv};
     }
     case 'takeover':return {type:'takeover',reason:text('reason',2000)};
     case 'wait':{const milliseconds=a.milliseconds===undefined?1000:Number(a.milliseconds);if(!Number.isFinite(milliseconds)||milliseconds<100||milliseconds>15000)throw Error('Wait must be between 100ms and 15 seconds.');return {type:'wait',milliseconds,target:a.target===undefined?undefined:text('target',500)};}
@@ -155,6 +161,7 @@ export class MasterRuntime {
   private manual=new Set<string>();
   private live=new Map<string,WebContents>();
   private execution?:Promise<void>;
+  private creatorWork?: AbortController;
   private options:RuntimeOptions;
   private forceFull=new Set<string>();
   private approvedOrigins=new Set<string>();
@@ -293,6 +300,7 @@ export class MasterRuntime {
     if(revision!==this.revision)return;
     this.abort=new AbortController();const signal=this.abort.signal;
     this.state.error=undefined;this.state.calls=0;this.state.localReuses=0;this.state.usage=undefined;this.state.estimatedCost=0;this.state.summary=undefined;this.startedAt=0;
+    this.creatorWork?.abort();
     closeCreatorReports(this.state, 'goal-revised');
     this.state.creatorRevision = randomUUID();
     this.message('You',text);
@@ -343,8 +351,9 @@ export class MasterRuntime {
     this.message('Leader',`I’ve turned your goal into ${this.state.minions.length} distinct intents. ${browserWork?'I’ll open their tabs and guide the work.':'I’ll guide their work in your Tabinet workspace.'}`);
     this.beginRun(revision,signal);
   }
-  private beginRun(revision:number,signal:AbortSignal):void{
-    this.startedAt=Date.now();this.live.clear();this.visuals.clear();
+  private beginRun(revision:number,signal:AbortSignal,resuming=false):void{
+    this.startedAt=resuming ? this.state.runStartedAt ?? Date.now() : Date.now();
+    this.state.runStartedAt=this.startedAt;this.live.clear();this.visuals.clear();
     this.approvedOrigins=new Set(this.state.plan!.intents.filter(i=>!i.workspaceOnly&&!i.desktopOnly).map(i=>new URL(i.url).origin));
     if(this.budgetTimer)clearTimeout(this.budgetTimer);this.budgetTimer=undefined;
     if(this.state.limits!.maxMinutes>0){
@@ -389,12 +398,86 @@ export class MasterRuntime {
     if(!selected.length)throw Error('No unfinished Minions were selected.');
     await this.execution;
     this.abort?.abort();this.abort=new AbortController();const revision=++this.revision;
+    this.creatorWork?.abort();
     closeCreatorReports(this.state, 'minion-retried', new Set(selected.map((minion) => minion.id)));
-    for(const m of selected){m.status='waiting';m.activity='Ready to retry from the current page';m.steps=0;m.result='';m.creatorCheckpoint=undefined;m.attempts=(m.attempts??0)+1;this.last.delete(m.id);this.feedback.delete(m.id);this.recoveries.delete(m.id);this.completionChecks.delete(m.id);this.manual.delete(m.id);this.workspace.activity(m);}
+    for(const m of selected){m.status='waiting';m.activity='Ready to retry from the current page';if(!m.creatorOutputId){m.steps=0;m.result='';}m.creatorCheckpoint=undefined;m.attempts=(m.attempts??0)+1;this.last.delete(m.id);this.feedback.delete(m.id);this.recoveries.delete(m.id);this.completionChecks.delete(m.id);this.manual.delete(m.id);this.workspace.activity(m);}
     this.state.error=undefined;this.state.summary=undefined;this.state.streaming=undefined;
     this.message('Master',`Retrying ${selected.length} unfinished assignment${selected.length===1?'':'s'}. Completed findings are kept.`);
     this.status('creating','Preparing to continue your unfinished work…');this.beginRun(revision,this.abort.signal);
   }
+  async applyLocalCapability(reportId: string, digest: string): Promise<void> {
+    if (this.creatorWork) throw Error('A Creator tool is already running for this goal.');
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.creatorWork = controller;
+    try {
+      const report = this.state.creatorReports?.find((entry) => entry.checkpoint.id === reportId);
+      const proposal = report?.localProposal;
+      const checkpoint = report?.checkpoint;
+      const minion = checkpoint && this.state.minions.find((entry) => entry.id === checkpoint.minionId);
+      if (!report || !proposal || !checkpoint || !minion || !this.state.plan || proposal.plan.digest !== digest) {
+        throw Error('This Creator proposal is unavailable.');
+      }
+      const ensureCurrent = () => {
+        signal.throwIfAborted();
+        if (report.closedAt || minion.status !== 'attention' || minion.creatorCheckpoint?.id !== reportId
+            || this.state.creatorRevision !== checkpoint.goalRevision) {
+          throw Error('This Creator proposal belongs to an earlier goal revision.');
+        }
+        this.startedAt ||= this.state.runStartedAt ?? 0;
+        this.checkBudget();
+      };
+      ensureCurrent();
+      const plan = buildLocalCsvPlan(checkpoint);
+      if (plan.digest !== digest) throw Error('The local tool no longer matches the reviewed proposal.');
+      const inputs = await readCapabilityInputs(checkpoint, {
+        id: this.state.id, revision: checkpoint.goalRevision,
+      }, minion, signal);
+      const result = runLocalCsvPlan(plan, inputs);
+      ensureCurrent();
+      const artifact = await artifactRoot().create(this.state.id, {
+        name: 'combined-inputs.csv', format: 'csv', rows: result.rows,
+      }, { signal, settings: this.settings() });
+      if (!['creating', 'working', 'paused'].includes(this.state.stage)) await this.execution;
+      ensureCurrent();
+
+      const savedAt = new Date().toISOString();
+      this.state.creatorReports = this.state.creatorReports?.map((entry) =>
+        entry.checkpoint.id === reportId ? { ...entry, closedAt: savedAt, closeReason: 'capability-applied' } : entry);
+      minion.creatorCheckpoint = undefined;
+      minion.creatorOutputId = artifact.id;
+      minion.result = 'Creator saved ' + artifact.name + ' with ' + result.dataRows + ' data rows.';
+      minion.evidence = [...(minion.evidence ?? []), {
+        url: 'tabinet-workspace://local', label: 'Creator output', value: minion.result, capturedAt: savedAt,
+      }];
+      minion.status = 'waiting';
+      minion.activity = 'Continuing with the verified Creator output';
+      this.last.delete(minion.id);
+      this.feedback.delete(minion.id);
+      this.forceFull.add(minion.id);
+      requeueCapabilityDependents(this.state.minions, minion.number);
+      this.workspace.activity(minion);
+      this.message('Master', minion.result + ' Minion ' + minion.number + ' can continue from its saved work.');
+      const responseId = this.state.messages.at(-1)?.id;
+      this.state.messages = this.state.messages.map((message) =>
+        message.id === responseId ? { ...message, artifacts: [artifact] } : message);
+      const needsRun = !runningStages.includes(this.state.stage);
+      if (needsRun) this.status('creating', 'Continuing from the Creator output…');
+      if (this.options.persist) this.options.persist();
+      else this.store.set('state', this.state);
+
+      if (needsRun) {
+        this.abort = new AbortController();
+        const revision = ++this.revision;
+        this.state.error = undefined;
+        this.state.summary = undefined;
+        this.beginRun(revision, this.abort.signal, true);
+      }
+    } finally {
+      if (this.creatorWork === controller) this.creatorWork = undefined;
+    }
+  }
+
   async takeover(id:string,resume:boolean):Promise<void> {
     const m=this.state.minions.find(m=>m.id===id);if(!m)throw Error('That Minion is no longer available.');
     if(typeof resume!=='boolean')throw Error('Choose take over or resume.');
@@ -420,6 +503,7 @@ export class MasterRuntime {
   control(action:string):void{
     if(action==='stop'){
       for(const wc of this.live.values())void clearActionPointer(wc);
+      this.creatorWork?.abort();
       closeCreatorReports(this.state, 'goal-stopped');
       this.abort?.abort();this.revision++;this.state.creatorRevision=randomUUID();if(this.budgetTimer)clearTimeout(this.budgetTimer);this.state.streaming=undefined;for(const m of this.state.minions)if(m.columnId)this.workspace.stop(m.columnId);for(const resolve of this.approvals.values())resolve(false);this.approvals.clear();this.state.approval=undefined;
       for(const m of this.state.minions)if(!['done','attention'].includes(m.status)){m.status='stopped';m.activity='Stopped';this.workspace.activity(m);}
@@ -618,13 +702,26 @@ export class MasterRuntime {
   private async executeAction(minion:Minion,wc:WebContents,decision:Decision,signal:AbortSignal,page?:PageObservation):Promise<void>{
     await this.checkpoint(minion,signal);
     if (decision.action.type === 'requestCapability') {
-      const { operation, expectedOutput, downloadIds } = decision.action;
+      const { operation, expectedOutput, downloadIds, localCsv } = decision.action;
       const revision = this.state.creatorRevision ??= randomUUID();
       const report = await createCapabilityCheckpoint({ id: this.state.id, revision }, minion,
-        { operation, expectedOutput, downloadIds }, signal);
+        { operation, expectedOutput, downloadIds, localCsv }, signal);
+      const details: Pick<NonNullable<MasterState['creatorReports']>[number], 'localProposal' | 'preparationError'> = {};
+      if (localCsv && report.effect === 'none') {
+        try {
+          const plan = buildLocalCsvPlan(report);
+          const inputs = await readCapabilityInputs(report, { id: this.state.id, revision }, minion, signal);
+          const checked = runLocalCsvPlan(plan, inputs);
+          details.localProposal = { plan, checkedAt: new Date().toISOString(),
+            dataRows: checked.dataRows, removedRows: checked.removedRows };
+        } catch (error) {
+          signal.throwIfAborted();
+          details.preparationError = problem(error);
+        }
+      }
       await this.checkpoint(minion, signal);
       minion.creatorCheckpoint = report;
-      saveCreatorReport(this.state, minion.number, report);
+      saveCreatorReport(this.state, minion.number, report, details);
       minion.status = 'attention';
       minion.activity = 'Waiting for a capability review';
       this.workspace.activity(minion);
@@ -828,7 +925,7 @@ export class MasterRuntime {
         if(!active())return;
         for(const m of minions.filter(m=>m.status==='waiting')){
           const dependencies=(m.intent.dependsOn??[]).map(n=>minions[n-1]);
-          if(dependencies.some(dependency=>!dependency||['attention','stopped'].includes(dependency.status))){m.status='attention';m.activity='A required assignment needs attention first.';this.workspace.activity(m);}
+          if(dependencies.some(dependency=>!dependency||['attention','stopped'].includes(dependency.status))){m.status='attention';m.blockedByDependency=true;m.activity='A required assignment needs attention first.';this.workspace.activity(m);}
         }
         const capacity=this.options.slots?.()??Infinity;
         const selectedLimit=this.settings().masterConcurrency;
@@ -841,7 +938,7 @@ export class MasterRuntime {
           return true;
         }).slice(0,Math.max(0,slots-available.length));
         for(const m of add){const opening=(async()=>{
-          m.status='opening';m.activity='Opening a browser tab';if(this.state.plan?.createBoard)this.workspace.task(m.id,m.intent.title,'Working');this.workspace.activity(m);
+          m.status='opening';m.blockedByDependency=false;m.activity='Opening a browser tab';if(this.state.plan?.createBoard)this.workspace.task(m.id,m.intent.title,'Working');this.workspace.activity(m);
           try{
             if(m.intent.workspaceOnly||m.intent.desktopOnly){await this.checkpoint(m,signal);m.status='working';m.activity=m.intent.desktopOnly?'Reading your selected desktop application':'Working in your Tabinet workspace';live.set(m.id,this.owner.webContents);return;}
             await this.checkpoint(m,signal);assertSite(m.intent.url,this.state.policy!);
@@ -929,7 +1026,7 @@ export class MasterRuntime {
         for(const worker of compact.workers)Object.assign(worker,{feedback:this.feedback.get(worker.id)});
         const pendingImages=batch.filter(p=>{const visual=this.visuals.get(p.minion.id);return visual&&!visual.sent;}).slice(0,visualSlots);
         const images=[...pendingImages.map(p=>({dataUrl:this.visuals.get(p.minion.id)!.dataUrl,label:`Minion ${p.minion.id}, URL ${p.page.url}. Coordinates use CSS viewport pixels.`})),...referenceImages.map(a=>({dataUrl:a.dataUrl!,label:`User attachment: ${a.name}`}))].slice(0,4);
-        const raw=await this.ask(acting+workflowActing+researchGuidance+viewGuidance+' Each browser Minion owns a Space whose ID equals its worker id. Workspace tabs include spaceId; personal tabs have none. Use {type:"page",tabId:"observed workspace tab id"} to switch between tabs or popups in that same Space; no user focus changes. Global columns/personal tabs require a separate workspaceOnly assignment. For desktopOnly assignments, the page is the selected native Windows application. Use only its exact tabinet-uia selectors for click/type/select; read/capture its actual accessible facts, or takeover for unsupported controls. Never type commands into a terminal, run dialog or code execution interface. Never use browser navigate/view/resize/page/workspace/upload/coordinate/drag on a desktop assignment. Desktop edit values are private and excluded from observations. Do not infer success from a requested action; observe the resulting labels before reporting completion. If the goal requires a genuinely missing capability, report it for one Minion with {type:"requestCapability",operation:"short name",expectedOutput:"observable output",downloadIds:["completed ids belonging to that Minion"]}. Use an empty list when no downloads are needed. A login, a denied permission, an uncertain external effect, or an ordinary browser interaction is a separate outcome.',{siteRules:{allowedSites:this.state.policy?.allowedSites,blockedSites:this.state.policy?.blockedSites},approvalMode:this.state.policy?.approvalMode,sourceFiles:sourceFiles.map(a=>({name:a.name,text:a.text})),goal:this.state.plan?.explanation,priorResults:(this.state.previousFindings??[]).map(m=>({assignment:m.intent.title,result:m.result,status:m.status,evidence:m.evidence})),kanban:this.boardFor(batch.map(entry=>entry.minion)),workspace:this.workspace.inventory(),groups:this.workspace.groups(),workers:compact.workers,dependencies:batch.map(p=>({id:p.minion.id,results:(p.minion.intent.dependsOn??[]).map(n=>({number:n,result:minions[n-1].result}))})),visualEnabled:this.state.policy!.allowVisual},signal,undefined,images.length?images:undefined) as {decisions?:{ids:string[];action:unknown;activity:string}[]};
+        const raw=await this.ask(acting+workflowActing+researchGuidance+viewGuidance+' Each browser Minion owns a Space whose ID equals its worker id. Workspace tabs include spaceId; personal tabs have none. Use {type:"page",tabId:"observed workspace tab id"} to switch between tabs or popups in that same Space; no user focus changes. Global columns/personal tabs require a separate workspaceOnly assignment. For desktopOnly assignments, the page is the selected native Windows application. Use only its exact tabinet-uia selectors for click/type/select; read/capture its actual accessible facts, or takeover for unsupported controls. Never type commands into a terminal, run dialog or code execution interface. Never use browser navigate/view/resize/page/workspace/upload/coordinate/drag on a desktop assignment. Desktop edit values are private and excluded from observations. Do not infer success from a requested action; observe the resulting labels before reporting completion. If the goal requires a genuinely missing capability, report it for one Minion with {type:"requestCapability",operation:"short name",expectedOutput:"observable output",downloadIds:["completed ids belonging to that Minion"]}. Use an empty list when no downloads are needed. If the user needs only a local merge of two or more completed UTF-8 CSV downloads with matching columns, include localCsv:{normalizeHeaders:boolean,deduplicateRows:boolean}; enable either option only if requested or required by the goal. After Creator returns a local file, use that result and continue the assignment without requesting the same tool again. A login, a denied permission, an uncertain external effect, or an ordinary browser interaction is a separate outcome.',{siteRules:{allowedSites:this.state.policy?.allowedSites,blockedSites:this.state.policy?.blockedSites},approvalMode:this.state.policy?.approvalMode,sourceFiles:sourceFiles.map(a=>({name:a.name,text:a.text})),goal:this.state.plan?.explanation,priorResults:(this.state.previousFindings??[]).map(m=>({assignment:m.intent.title,result:m.result,status:m.status,evidence:m.evidence})),kanban:this.boardFor(batch.map(entry=>entry.minion)),workspace:this.workspace.inventory(),groups:this.workspace.groups(),workers:compact.workers,dependencies:batch.map(p=>({id:p.minion.id,results:(p.minion.intent.dependsOn??[]).map(n=>({number:n,result:minions[n-1].result}))})),visualEnabled:this.state.policy!.allowVisual},signal,undefined,images.length?images:undefined) as {decisions?:{ids:string[];action:unknown;activity:string}[]};
         if(!active())return;
         for(const entry of pendingImages){const visual=this.visuals.get(entry.minion.id);if(visual)visual.sent=true;}
         if(!Array.isArray(raw.decisions)||!raw.decisions.length||raw.decisions.length>batch.length)throw Error('Leader needs a clearer next step. Your pages are still open.');
@@ -1003,6 +1100,7 @@ export class MasterRuntime {
     this.emit();
   }
   dispose():void{
+    this.creatorWork?.abort();
     this.abort?.abort();this.revision++;for(const resolve of this.approvals.values())resolve(false);this.approvals.clear();
     if(this.saveTimer)clearTimeout(this.saveTimer);if(this.emitTimer)clearTimeout(this.emitTimer);if(this.budgetTimer)clearTimeout(this.budgetTimer);
     if(this.completionTimer)clearTimeout(this.completionTimer);
@@ -1081,10 +1179,16 @@ export function registerMaster(owner:BrowserWindow):MasterRuntime{
       if (!runtime) throw new Error('That goal is unavailable.');
       select(runtime.state.id);
     },
+    applyLocalCapability: (reportId, digest) => {
+      const runtime = [...runtimes.values()].find(({ state }) => state.creatorReports?.some((entry) => entry.checkpoint.id === reportId));
+      if (!runtime) throw new Error('That Creator proposal is unavailable.');
+      canRun(runtime);
+      return runtime.applyLocalCapability(reportId, digest);
+    },
   });
-  const canRun=()=>{
-    if(!runningStages.includes(current().state.stage)&&[...runtimes.values()].filter(r=>runningStages.includes(r.state.stage)).length>=2)throw Error('Two goals are already active. Stop one before starting another.');
-    if(current().state.plan?.intents.some(i=>i.desktopOnly))for(const r of runtimes.values())if(r!==current()&&runningStages.includes(r.state.stage)&&r.state.policy?.desktopWindow===current().state.policy?.desktopWindow&&r.state.minions.some(m=>m.intent.desktopOnly&&!['done','attention','stopped'].includes(m.status)))throw Error('Another active goal is using this desktop window. Stop it before continuing.');
+  const canRun=(target=current())=>{
+    if(!runningStages.includes(target.state.stage)&&[...runtimes.values()].filter(r=>runningStages.includes(r.state.stage)).length>=2)throw Error('Two goals are already active. Stop one before starting another.');
+    if(target.state.plan?.intents.some(i=>i.desktopOnly))for(const r of runtimes.values())if(r!==target&&runningStages.includes(r.state.stage)&&r.state.policy?.desktopWindow===target.state.policy?.desktopWindow&&r.state.minions.some(m=>m.intent.desktopOnly&&!['done','attention','stopped'].includes(m.status)))throw Error('Another active goal is using this desktop window. Stop it before continuing.');
   };
   const selectableDesktop=new Map<string,desktop.DesktopWindow>();
   const methods:Record<string,(...args:never[])=>unknown>={

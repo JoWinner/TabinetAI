@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { CreatorYardAPI, CreatorYardSnapshot } from '../src/creator/types';
 
 const api: CreatorYardAPI = {
+  applyLocalCapability: (reportId, digest) => ipcRenderer.invoke('creator-yard:apply-local-capability', reportId, digest),
   getProposal: () => ipcRenderer.invoke('creator-yard:get-proposal'),
   approveProposal: (proposal) => ipcRenderer.invoke('creator-yard:approve-proposal', proposal),
   stageProposal: (proposal) => ipcRenderer.invoke('creator-yard:stage-proposal', proposal),

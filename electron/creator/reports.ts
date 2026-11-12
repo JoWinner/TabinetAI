@@ -5,8 +5,8 @@ function goalTitle(state: MasterState): string {
   return state.plan?.title || state.messages.find((message) => message.actor === 'You')?.text.slice(0, 100) || 'Untitled goal';
 }
 
-export function saveCreatorReport(state: MasterState, minionNumber: number, checkpoint: CapabilityCheckpoint): void {
-  state.creatorReports = [...(state.creatorReports ?? []), { checkpoint, minionNumber, goalTitle: goalTitle(state) }];
+export function saveCreatorReport(state: MasterState, minionNumber: number, checkpoint: CapabilityCheckpoint, details: Pick<SavedCreatorReport, 'localProposal' | 'preparationError'> = {}): void {
+  state.creatorReports = [...(state.creatorReports ?? []), { checkpoint, minionNumber, goalTitle: goalTitle(state), ...details }];
 }
 
 export function restoreCreatorReports(state: MasterState): void {
@@ -41,14 +41,15 @@ export function creatorReports(goals: Iterable<MasterState>): CreatorReport[] {
         entries.set(checkpoint.id, { checkpoint, minionNumber: minion.number, goalTitle: goalTitle(goal) });
       }
     }
-    for (const { checkpoint, goalTitle, minionNumber, closedAt, closeReason } of entries.values()) {
+    for (const { checkpoint, goalTitle, minionNumber, closedAt, closeReason, localProposal, preparationError } of entries.values()) {
       const events: CreatorReport['events'] = [{ kind: 'reported', at: checkpoint.createdAt }];
+      if (localProposal) events.push({ kind: 'capability-proposed', at: localProposal.checkedAt });
       if (closedAt && closeReason) events.push({ kind: closeReason, at: closedAt });
       const closed = !!closedAt || checkpoint.goalRevision !== goal.creatorRevision;
       reports.push({
         id: checkpoint.id, goalTitle, minionNumber,
         operation: checkpoint.request.operation, expectedOutput: checkpoint.request.expectedOutput,
-        fileCount: checkpoint.inputs.length, events,
+        fileCount: checkpoint.inputs.length, events, localProposal, preparationError,
         state: closed ? 'closed' : checkpoint.effect === 'unknown' ? 'needs-verification' : 'reported',
       });
     }
