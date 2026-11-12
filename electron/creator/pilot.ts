@@ -1,6 +1,6 @@
 import { app, safeStorage } from 'electron';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import path from 'node:path';
 import { createCreatorService } from '../../services/creator-build/service.cjs';
@@ -8,6 +8,7 @@ import { createReleaseClient } from './release-client.cjs';
 import { codexPath, reason } from '../mission/provider';
 import { readSettings } from '../mission/store';
 import { lineCountOperation } from './personal-text';
+import { protectWithWindowsAccount } from './checkpoint-protection';
 
 export async function authorPilotPatch(input: {
   request: { operation: string; expectedOutput: string };
@@ -29,8 +30,31 @@ export async function authorPilotPatch(input: {
   return value;
 }
 
+const enrollmentHeader = Buffer.from('TABINETAI-CREATOR-DPAPI-1\0');
+
+async function encryptEnrollment(record: string) {
+  const encrypted = await protectWithWindowsAccount(Buffer.from(record), 'Protect', 'Creator enrollment');
+  return Buffer.concat([enrollmentHeader, encrypted]);
+}
+
+async function readEnrollment(file: string, bytes: Buffer): Promise<string> {
+  if (bytes.subarray(0, enrollmentHeader.length).equals(enrollmentHeader)) {
+    const clear = await protectWithWindowsAccount(bytes.subarray(enrollmentHeader.length), 'Unprotect', 'Creator enrollment');
+    return clear.toString('utf8');
+  }
+  // Keep existing pilot enrollments if their Chromium profile key can still open them.
+  const legacy = safeStorage.decryptString(bytes);
+  const temporary = file + '.' + randomUUID();
+  try {
+    await writeFile(temporary, await encryptEnrollment(legacy), { flag: 'wx', mode: 0o600, flush: true });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+  return legacy;
+}
+
 async function installationCredentials(file: string) {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows account encryption is unavailable.');
   let bytes: Buffer;
   try {
     bytes = await readFile(file);
@@ -41,7 +65,7 @@ async function installationCredentials(file: string) {
       installationId: randomUUID(), token: randomBytes(32).toString('base64url'),
       signingKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
     };
-    bytes = safeStorage.encryptString(JSON.stringify(record));
+    bytes = await encryptEnrollment(JSON.stringify(record));
     try {
       await writeFile(file, bytes, { flag: 'wx', mode: 0o600, flush: true });
     } catch (writeError) {
@@ -49,7 +73,7 @@ async function installationCredentials(file: string) {
       bytes = await readFile(file);
     }
   }
-  const record = JSON.parse(safeStorage.decryptString(bytes));
+  const record = JSON.parse(await readEnrollment(file, bytes));
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(record.installationId) || !/^[A-Za-z0-9_-]{43}$/.test(record.token)) {
     throw new Error('The saved Creator enrollment is invalid.');
   }

@@ -17,17 +17,24 @@ export function checkpointProtectionAvailable(): boolean {
 }
 
 export function protectCheckpoint(bytes: Buffer, operation: 'Protect' | 'Unprotect'): Promise<Buffer> {
+  return protectWithWindowsAccount(bytes, operation, 'goal checkpoint');
+}
+
+export function protectWithWindowsAccount(
+  bytes: Buffer, operation: 'Protect' | 'Unprotect', purpose: 'goal checkpoint' | 'Creator enrollment',
+): Promise<Buffer> {
   const executable = powershell();
   if (!executable || bytes.length > checkpointSizeLimit) {
-    throw new Error('This checkpoint cannot be transferred on this Windows installation.');
+    throw new Error('Windows account encryption is unavailable for this data.');
   }
-  // Use the Windows user key directly so the receiving app can have a different Chromium profile.
+  const entropy = purpose === 'Creator enrollment' ? 'TabinetAI Creator enrollment v1' : 'TabinetAI goal checkpoint v1';
+  // Use the Windows account key independently of Chromium's profile key.
   const script = [
     "$ErrorActionPreference = 'Stop'",
     'Add-Type -AssemblyName System.Security',
     '$buffer = New-Object IO.MemoryStream',
     '[Console]::OpenStandardInput().CopyTo($buffer)',
-    "$context = [Text.Encoding]::UTF8.GetBytes('TabinetAI goal checkpoint v1')",
+    "$context = [Text.Encoding]::UTF8.GetBytes('" + entropy + "')",
     '$bytes = [Security.Cryptography.ProtectedData]::' + operation
       + '($buffer.ToArray(), $context, [Security.Cryptography.DataProtectionScope]::CurrentUser)',
     '[Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)',
@@ -38,7 +45,7 @@ export function protectCheckpoint(bytes: Buffer, operation: 'Protect' | 'Unprote
       Buffer.from(script, 'utf16le').toString('base64'),
     ], { windowsHide: true, timeout: 20_000, maxBuffer: checkpointSizeLimit, encoding: 'buffer' },
     (error, output) => {
-      if (error || !output.length) reject(new Error('Windows could not ' + operation.toLowerCase() + ' this checkpoint for the current account.'));
+      if (error || !output.length) reject(new Error('Windows could not ' + operation.toLowerCase() + ' this data for the current account.'));
       else resolve(output);
     });
     child.stdin?.on('error', (error) => reject(error));
