@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { releaseClientFromEnvironment } from './release-client.cjs';
 import { createPackageStaging } from '../../tools/personal-launcher/staging.cjs';
 import { openSandboxTrial, sandboxAvailable } from '../../tools/personal-launcher/windows-sandbox.cjs';
 import { validateHandoff, type GoalHandoff } from './handoff';
+import { checkpointProtectionAvailable, checkpointSizeLimit, protectCheckpoint } from './checkpoint-protection';
 import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
 import type { MasterState } from '../../src/master/types';
 
@@ -18,7 +19,6 @@ interface YardOptions {
 }
 
 const checkpointFile = { name: 'TabinetAI checkpoint', extensions: ['tabinet-checkpoint'] };
-const maxCheckpointSize = 16 * 1024 * 1024;
 
 export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) {
   const { getReports, openGoal, applyLocalCapability, exportCheckpoint, importCheckpoint } = options;
@@ -32,7 +32,7 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
   }
 
   function handoffAvailable() {
-    return process.platform === 'win32' && !!exportCheckpoint && !!importCheckpoint && safeStorage.isEncryptionAvailable();
+    return !!exportCheckpoint && !!importCheckpoint && checkpointProtectionAvailable();
   }
 
   function changed() {
@@ -155,8 +155,7 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
       title: 'Export goal checkpoint', defaultPath: 'goal.tabinet-checkpoint', filters: [checkpointFile],
     });
     if (canceled || !filePath) return false;
-    const bytes = safeStorage.encryptString(JSON.stringify(await exportCheckpoint(report.id)));
-    if (bytes.length > maxCheckpointSize) throw new Error('This checkpoint exceeds the transfer size limit.');
+    const bytes = await protectCheckpoint(Buffer.from(JSON.stringify(await exportCheckpoint(report.id))), 'Protect');
     await writeFile(filePath, bytes, { mode: 0o600 });
     return true;
   });
@@ -168,8 +167,9 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
     });
     if (canceled || !filePaths[0]) return false;
     const file = await lstat(filePaths[0]);
-    if (!file.isFile() || file.size > maxCheckpointSize) throw new Error('This checkpoint file is invalid.');
-    const bundle = JSON.parse(safeStorage.decryptString(await readFile(filePaths[0]))) as GoalHandoff;
+    if (!file.isFile() || file.size > checkpointSizeLimit) throw new Error('This checkpoint file is invalid.');
+    const bytes = await protectCheckpoint(await readFile(filePaths[0]), 'Unprotect');
+    const bundle = JSON.parse(bytes.toString('utf8')) as GoalHandoff;
     const goal = await validateHandoff(bundle);
     importCheckpoint(goal);
     selectedReportId = bundle.reportId;
