@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, ClipboardList, Clock3, FileText, GitPullRequest } from 'lucide-react';
+import Proposals from './Proposals';
 import type { CreatorLogEntry, CreatorReport, CreatorYardSnapshot } from './types';
 
 const sections = [
@@ -157,6 +158,7 @@ export default function CreatorYard() {
 
       {failed ? <main className="yard-empty"><h2>Creator’s Yard could not load</h2><button className="yard-primary" onClick={() => setAttempt((value) => value + 1)}>Try again</button></main>
         : !reports ? <main className="yard-empty" aria-busy="true"><p role="status">Loading Creator’s Yard…</p></main>
+        : section === 'proposals' ? <Proposals />
         : section === 'logs' ? <main className="yard-main"><ActivityLog reports={reports} select={select} /></main>
         : section === 'reports' && selected ? (
           <main className="yard-main yard-split">
@@ -179,18 +181,13 @@ export default function CreatorYard() {
         ) : (
           <main className="yard-main yard-split">
             <aside className="yard-rail"><div className="yard-rail-heading">
-              <h2>{section === 'proposals' ? 'Proposals' : 'Reports'}</h2>
-              <p>{section === 'proposals' ? 'Personal updates for your installation.' : 'Missing capabilities reported by Leader.'}</p>
+              <h2>Reports</h2>
+              <p>Missing capabilities reported by Leader.</p>
             </div></aside>
             <div className="yard-empty yard-empty-pane">
-              {section === 'proposals' ? <GitPullRequest size={30} aria-hidden="true" /> : <ClipboardList size={30} aria-hidden="true" />}
-              <h2>{section === 'proposals' ? 'No proposals ready for review' : 'No reports yet'}</h2>
-              <p>{section === 'proposals'
-                ? 'Connect the personal release service to review update candidates here.'
-                : 'When a Minion needs a capability TabinetAI is missing, Leader’s report will appear here.'}</p>
-              {section === 'proposals' && reports.length > 0 && (
-                <button className="yard-link" onClick={() => setSection('reports')}>View reports <ArrowRight size={16} aria-hidden="true" /></button>
-              )}
+              <ClipboardList size={30} aria-hidden="true" />
+              <h2>No reports yet</h2>
+              <p>When a Minion needs a capability TabinetAI is missing, Leader’s report will appear here.</p>
             </div>
           </main>
         )}

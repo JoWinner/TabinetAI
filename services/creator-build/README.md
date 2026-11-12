@@ -19,3 +19,16 @@ The release broker requires an authenticated installation principal from its cal
 The authenticated delivery server accepts a separate 32-byte enrollment token for each installation and stores only the token digest in its configuration. Keep the service on loopback behind a trusted HTTPS ingress for remote access. The server serves review metadata, accepts approval for an exact digest, and returns the approved manifest and archive through installation-scoped endpoints.
 
 A deployment still needs the isolated Windows runner, a managed signing key, an HTTPS ingress, and trusted Windows staging and readiness adapters. Wire those services before enabling delivery to users. Keep the install pointer, release keys, official publishing credentials, and live browser profiles outside the generated application.
+
+## Reviewing a build in Creator’s Yard
+
+When registering a verified candidate, include its review record with a title, a summary of the change, and the checks that actually passed. The worker accepts that record from the operator and returns it only after packaging and verification succeed. The approval manifest covers the review record as well as the package digest and installation.
+
+Set these values for the TabinetAI main process through the installation's trusted configuration:
+
+- TABINETAI_CREATOR_RELEASE_URL is the HTTPS service origin. A local pilot can use HTTP on 127.0.0.1 or ::1.
+- TABINETAI_CREATOR_INSTALLATION_ID is the enrolled installation identifier.
+- TABINETAI_CREATOR_RELEASE_TOKEN is its 32-byte token encoded as unpadded base64url.
+- TABINETAI_CREATOR_PUBLIC_KEY_FILE points to the pinned Ed25519 public key in PEM format.
+
+The renderer receives the proposal and approval status. The client validates the signed approval against the installation, candidate ID, release ID, review record, and exact package digest. Approval is available in the Yard once configured. Activation still requires the trusted launcher integration.

@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
-import type { CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
+import { releaseClientFromEnvironment } from './release-client.cjs';
+import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
 
 interface YardOptions {
   getReports: () => CreatorReport[];
@@ -76,6 +77,16 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
   }
 
   ipcMain.handle('creator-yard:open', open);
+  ipcMain.handle('creator-yard:get-proposal', (event) => {
+    checkSender(event, yard);
+    return releaseClientFromEnvironment()?.get();
+  });
+  ipcMain.handle('creator-yard:approve-proposal', (event, proposal: CreatorProposal) => {
+    checkSender(event, yard);
+    const client = releaseClientFromEnvironment();
+    if (!client) throw new Error('The personal release service is unavailable.');
+    return client.approve(proposal);
+  });
   ipcMain.handle('creator-yard:snapshot', (event) => {
     checkSender(event, yard);
     return snapshot();
@@ -92,7 +103,7 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

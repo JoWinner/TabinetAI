@@ -147,3 +147,22 @@ h1, h2, h3 { line-height: 1.22; overflow-wrap: anywhere; }
   .yard-nav button { font-size: 13px; padding-inline: 6px; }
   .yard-nav button svg { display: none; }
 }
+
+.yard-refresh { margin-top: 12px; }
+.yard-refresh:disabled { opacity: .55; }
+.yard-proposal-row {
+  display: grid;
+  gap: 6px;
+  margin: 0 12px 18px;
+  padding: 15px 14px;
+  background: var(--yard-soft-blue);
+  border-left: 3px solid var(--tabinet-blue);
+  overflow-wrap: anywhere;
+}
+.yard-verification { list-style: none; padding: 0; margin: 0; }
+.yard-verification li { display: flex; align-items: baseline; gap: 8px; margin: 8px 0; overflow-wrap: anywhere; }
+.yard-verification svg { flex: none; align-self: center; color: var(--tabinet-blue); }
+.yard-build-details { margin-top: 14px; color: var(--yard-muted); }
+.yard-build-details summary { cursor: pointer; }
+.yard-build-details summary:focus-visible { outline: 2px solid var(--tabinet-blue); outline-offset: 3px; }
+.yard-build-details p { margin-top: 6px; }

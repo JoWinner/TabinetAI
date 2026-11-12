@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { mkdir, mkdtemp, rm } = require('node:fs/promises');
 const path = require('node:path');
+const { normalizeReview } = require('../../shared/creator/review.cjs');
 const { applyPrivatePatch, checkoutOfficial, digestPattern, sha256 } = require('./source.cjs');
 
 /**
@@ -8,7 +9,7 @@ const { applyPrivatePatch, checkoutOfficial, digestPattern, sha256 } = require('
  * The installation ID must already come from authentication at the job boundary.
  */
 async function buildPersonal({
-  request, officialMirror, workRoot, resolveRelease, loadPatch, allowedFiles, packageCandidate,
+  request, officialMirror, workRoot, resolveRelease, loadPatch, allowedFiles, packageCandidate, review,
 }) {
   const { installationId, releaseId, changeDigests } = request;
   if (typeof installationId !== 'string' || !installationId || typeof releaseId !== 'string'
@@ -47,6 +48,7 @@ async function buildPersonal({
       changeDigests: [...changeDigests],
       packageDigest: sha256(archive),
       archive: Buffer.from(archive),
+      ...(review ? { review: normalizeReview(review) } : {}),
     };
   } catch {
     return { status: 'blocked', reason: stage };

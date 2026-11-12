@@ -22,7 +22,17 @@ export interface CreatorYardSnapshot {
   selectionVersion: number;
 }
 
+export interface CreatorProposal {
+  candidateId: string;
+  releaseId: string;
+  packageDigest: string;
+  approved: boolean;
+  review: { title: string; summary: string; checks: string[] };
+}
+
 export interface CreatorYardAPI {
+  getProposal(): Promise<CreatorProposal | null | undefined>;
+  approveProposal(proposal: CreatorProposal): Promise<CreatorProposal>;
   snapshot(): Promise<CreatorYardSnapshot>;
   onChange(listener: (snapshot: CreatorYardSnapshot) => void): () => void;
   goToGoal(reportId: string): Promise<void>;

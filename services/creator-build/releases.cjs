@@ -1,4 +1,5 @@
 const { idPattern, platform, releaseIdPattern, signManifest } = require('../../shared/creator/manifest.cjs');
+const { normalizeReview, reviewDigest } = require('../../shared/creator/review.cjs');
 const { digestPattern, sha256 } = require('./source.cjs');
 
 /**
@@ -16,11 +17,12 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
         || !changeDigests.every((digest) => digestPattern.test(digest))) {
       throw new Error('Invalid private build candidate');
     }
+    const review = candidate.review === undefined ? undefined : normalizeReview(candidate.review);
     const previous = store.get(installationId);
     if (previous?.candidate?.candidateId === candidateId) throw new Error('Candidate already registered');
     store.set(installationId, {
       revision: previous?.revision ?? 0,
-      candidate: { candidateId, releaseId, archive: Buffer.from(archive), packageDigest,
+      candidate: { candidateId, releaseId, archive: Buffer.from(archive), packageDigest, review,
         changeDigest: sha256(Buffer.from(JSON.stringify(changeDigests))) },
     });
   }
@@ -39,6 +41,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
     const manifest = signManifest({
       version: 1, installationId, releaseId: candidate.releaseId, candidateId, revision, platform,
       changeDigest: candidate.changeDigest, packageDigest, expiresAt,
+      ...(candidate.review ? { reviewDigest: reviewDigest(candidate.review) } : {}),
     }, privateKey);
     store.set(installationId, { ...installation, revision, approval: { expiresAt, manifest } });
     return manifest;
@@ -59,7 +62,8 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
     const candidate = installation?.candidate;
     if (!candidate || candidate.releaseId !== currentRelease()) return undefined;
     const { candidateId, releaseId, packageDigest } = candidate;
-    return { candidateId, releaseId, packageDigest, approved: Boolean(installation.approval?.expiresAt > now()) };
+    return { candidateId, releaseId, packageDigest, approved: Boolean(installation.approval?.expiresAt > now()),
+      ...(candidate.review ? { review: structuredClone(candidate.review) } : {}) };
   }
 
   return { register, approve, download, describe };
