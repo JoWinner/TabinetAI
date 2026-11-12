@@ -25,10 +25,31 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/creator-*-check.cjs
       - run: npm run package:win
-      - run: |
+      - name: Build and install Windows Setup
+        run: |
           $version = node -p "require('./package.json').version"
-          node scripts/creator-managed-windows-smoke.cjs "release/$version/win-unpacked"
+          $unpacked = (Resolve-Path "release/$version/win-unpacked").Path
+          npx --no-install electron-builder --win nsis --prepackaged "$unpacked" --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-Item "release/$version/TabinetAI-Windows-$version-Setup.exe"
+          $destination = Join-Path $env:RUNNER_TEMP 'tabinetai-setup-check'
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$destination" -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Windows Setup returned exit code $($install.ExitCode)." }
+          if (!(Test-Path (Join-Path $destination 'TabinetAI.exe') -PathType Leaf)) {
+            throw 'Windows Setup did not install TabinetAI at the requested location.'
+          }
+          node scripts/creator-managed-windows-smoke.cjs "$destination"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($setup.Name)" | Set-Content -LiteralPath ($setup.FullName + '.sha256') -Encoding ascii
       - run: node scripts/creator-local-resume-electron.cjs --handoff
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tabinetai-windows-setup
+          path: |
+            release/**/TabinetAI-Windows-*-Setup.exe
+            release/**/TabinetAI-Windows-*-Setup.exe.sha256
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tabinetai-windows-validation

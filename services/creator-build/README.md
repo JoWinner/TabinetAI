@@ -66,4 +66,8 @@ A Creator report can request a private build from the Yard. The service receives
 
 The coordinator entry point is services/creator-build/service.cjs. Start it with the absolute path of a private operator-owned CommonJS configuration file. Supply root, officialMirror, releaseRecord, signingKeyFile, enrollments, allowedFiles, model, and packageInIsolatedRunner. The release record contains id, version, and commit. The model configuration contains baseUrl and model, with an optional token. The packaging adapter takes the checked-out candidate and must return archive bytes and actual verification checks from a disposable Windows runner. Keep coordinator credentials and the user's live profile outside that runner. Use one coordinator process per state directory, and put the loopback listener behind your authenticated HTTPS ingress.
 
-The repository's Windows verification workflow builds a validation artifact. It uses no release credentials and does not publish to an update channel.
+## Official Windows installer
+
+The repository's Windows verification workflow builds the NSIS Setup executable, installs it in a disposable GitHub-hosted Windows runner, and tests managed activation and rollback against the installed application. The `tabinetai-windows-setup` artifact contains the installer and its SHA-256 checksum. Use the installer and checksum from the same successful run when promoting an official version to the private TabinetAI GitHub Releases page. This installer currently has no Windows code-signing certificate. Creator's per-installation manifests use a separate Ed25519 key.
+
+GitHub Releases can distribute the official installer without a hosting account. A single-installation Creator service can listen on loopback without a public endpoint. It still needs a model connection and an isolated Windows packaging environment before it can build private updates.
