@@ -53,4 +53,4 @@ function createFileReleaseStore(root) {
   return { get, set };
 }
 
-module.exports = { createFileReleaseStore };
+module.exports = { atomicWrite, createFileReleaseStore };

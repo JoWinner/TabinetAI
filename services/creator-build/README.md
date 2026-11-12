@@ -44,3 +44,11 @@ After approval, choose **Stage approved build** in the Yard. TabinetAI streams t
 Leader can request a local CSV capability for two or more completed downloads. Creator composes the requested column normalization, row combination, and duplicate removal operations, then checks the actual inputs before presenting the proposal in the report. The proposal is bound to the exact goal revision, Minion, and input digests.
 
 **Approve and continue** rechecks the saved inputs, saves the result as a goal artifact, and puts the same Minion back in the work queue. Completed siblings are preserved. Dependent Minions wait for normal completion checks. The local tool cannot make external changes, and a checkpoint with an uncertain external effect still requires reconciliation. This pilot supports UTF-8 CSV files with matching columns. Personal application builds still need a separate production activation and run handoff path.
+
+## Creator-authored app updates
+
+A Creator report can request a private build from the Yard. The service receives only the report ID, operation, and expected result. It reads the configured source allowlist on the official Git commit, asks its configured model for exact text edits, rejects out-of-scope edits, and returns a candidate only after the independently configured packaging check passes. Job state and patch data are partitioned by installation. Approving a candidate preserves its ordered patch list for subsequent builds.
+
+The coordinator entry point is services/creator-build/service.cjs. Start it with the absolute path of a private operator-owned CommonJS configuration file. Supply root, officialMirror, releaseRecord, signingKeyFile, enrollments, allowedFiles, model, and packageInIsolatedRunner. The release record contains id, version, and commit. The model configuration contains baseUrl and model, with an optional token. The packaging adapter takes the checked-out candidate and must return archive bytes and actual verification checks from a disposable Windows runner. Keep coordinator credentials and the user's live profile outside that runner. Use one coordinator process per state directory, and put the loopback listener behind your authenticated HTTPS ingress.
+
+The repository's Windows verification workflow builds a validation artifact. It uses no release credentials and does not publish to an update channel.

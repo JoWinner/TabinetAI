@@ -14,17 +14,18 @@ function createReleaseClient({ origin, token, installationId, publicKey }) {
     throw new Error('Invalid Creator release service configuration.');
   }
   const endpoint = new URL('/v1/personal-release', base).href;
+  const jobEndpoint = new URL('/v1/creator-job', base).href;
   const auth = { authorization: 'Bearer ' + token };
   const valid = (value, pattern) => typeof value === 'string' && pattern.test(value);
 
-  async function request(suffix, body, archive = false) {
-    const response = await fetch(endpoint + suffix, {
+  async function request(suffix, body, archive = false, route = endpoint, allowMissing = !suffix && !body) {
+    const response = await fetch(route + suffix, {
       method: body ? 'POST' : 'GET',
       headers: body ? { ...auth, 'content-type': 'application/json' } : auth,
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(archive ? 300_000 : 12_000),
     });
-    if (response.status === 404 && !suffix) return null;
+    if (response.status === 404 && allowMissing) return null;
     if (response.status === 409 || response.status === 404) {
       throw new Error('The proposal changed. Refresh and review the current build.');
     }
@@ -103,7 +104,29 @@ function createReleaseClient({ origin, token, installationId, publicKey }) {
     if (hash.digest('hex') !== payload.packageDigest) throw new Error('The download did not match the signed digest.');
   }
 
-  return { get, approve, approvedManifest, downloadArchive, verifyApproval: checkManifest };
+  function validateJob(job, id) {
+    if (job === null) return null;
+    if (job?.id !== id || !['queued', 'authoring', 'checking', 'ready', 'blocked', 'interrupted'].includes(job.status)
+        || typeof job.updatedAt !== 'string' || !Number.isFinite(Date.parse(job.updatedAt))) {
+      throw new Error('The release service returned an invalid Creator job.');
+    }
+    return { id, status: job.status, updatedAt: job.updatedAt };
+  }
+
+  async function getJob(id) {
+    if (!valid(id, idPattern)) throw new Error('Invalid Creator report ID.');
+    return validateJob(await request('/' + id, undefined, false, jobEndpoint, true), id);
+  }
+
+  async function requestJob(report) {
+    if (!valid(report.id, idPattern)) throw new Error('Invalid Creator report ID.');
+    const job = validateJob(await request('', { requestId: report.id, operation: report.operation,
+      expectedOutput: report.expectedOutput }, false, jobEndpoint), report.id);
+    if (!job) throw new Error('The build service did not accept the report.');
+    return job;
+  }
+
+  return { get, approve, approvedManifest, downloadArchive, verifyApproval: checkManifest, getJob, requestJob };
 }
 
 function releaseClientFromEnvironment(env = process.env) {

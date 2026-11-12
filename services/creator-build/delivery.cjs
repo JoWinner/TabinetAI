@@ -4,16 +4,21 @@ const { sha256 } = require('./source.cjs');
 
 class InvalidRequest extends Error {}
 
-async function readApproval(request) {
+async function readBody(request, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 1024) throw new InvalidRequest('Approval payload is too large');
+    if (size > limit) throw new InvalidRequest('The request is too large');
     chunks.push(chunk);
   }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw new InvalidRequest('Invalid request body'); }
+}
+
+async function readApproval(request) {
   try {
-    const { packageDigest } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const { packageDigest } = await readBody(request, 1024);
     if (typeof packageDigest === 'string' && sha256Pattern.test(packageDigest)) return packageDigest;
   } catch {
     throw new InvalidRequest('Invalid approval');
@@ -21,7 +26,7 @@ async function readApproval(request) {
   throw new InvalidRequest('Invalid approval digest');
 }
 
-function createDeliveryServer({ broker, enrollments }) {
+function createDeliveryServer({ broker, enrollments, jobs }) {
   const paired = new Map();
   for (const { installationId, tokenDigest } of enrollments) {
     if (typeof installationId !== 'string' || !idPattern.test(installationId)
@@ -44,6 +49,14 @@ function createDeliveryServer({ broker, enrollments }) {
 
     try {
       const pathname = new URL(request.url, 'http://localhost').pathname;
+      if (jobs && request.method === 'POST' && pathname === '/v1/creator-job') {
+        return json(202, jobs.submit(principal.installationId, await readBody(request, 16_384)));
+      }
+      const creatorJob = /^\/v1\/creator-job\/([A-Za-z0-9_-]{1,128})$/.exec(pathname);
+      if (jobs && request.method === 'GET' && creatorJob) {
+        const job = jobs.get(principal.installationId, creatorJob[1]);
+        return job ? json(200, job) : json(404, { error: 'Creator job unavailable' });
+      }
       if (request.method === 'GET' && pathname === '/v1/personal-release') {
         const candidate = broker.describe(principal);
         return candidate ? json(200, candidate) : json(404, { error: 'Personal release unavailable' });
@@ -67,6 +80,7 @@ function createDeliveryServer({ broker, enrollments }) {
         response.setHeader('Connection', 'close');
         return json(400, { error: error.message });
       }
+      if (error.code === 'CREATOR_JOB_INVALID') return json(400, { error: error.message });
       if (error.code === 'RELEASE_CONFLICT') return json(409, { error: error.message });
       if (error.code === 'RELEASE_UNAVAILABLE') return json(404, { error: error.message });
       return json(500, { error: 'Personal release request failed' });

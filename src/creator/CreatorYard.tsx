@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, ClipboardList, Clock3, FileText, GitPullRequest } from 'lucide-react';
 import Proposals from './Proposals';
+import PrivateBuildReport from './PrivateBuildReport';
 import type { CreatorLogEntry, CreatorReport, CreatorYardSnapshot } from './types';
 
 const sections = [
@@ -45,7 +46,7 @@ function Timeline({ report }: { report: CreatorReport }) {
   );
 }
 
-function ReportDetail({ report }: { report: CreatorReport }) {
+function ReportDetail({ report, showProposals }: { report: CreatorReport; showProposals: () => void }) {
   const [error, setError] = useState('');
   const [applying, setApplying] = useState(false);
   const proposal = report.localProposal;
@@ -89,6 +90,7 @@ function ReportDetail({ report }: { report: CreatorReport }) {
         </ul>
         <p>Checked output has {proposal.dataRows} data rows and {proposal.removedRows} duplicates removed.</p>
       </section>}
+      {!proposal && report.state !== "needs-verification" && <PrivateBuildReport report={report} showProposals={showProposals} />}
       <section className="yard-block">
         <h3>Activity</h3>
         <Timeline report={report} />
@@ -204,7 +206,7 @@ export default function CreatorYard() {
                 ))}
               </ul>
             </aside>
-            <ReportDetail key={selected.id} report={selected} />
+            <ReportDetail key={selected.id} report={selected} showProposals={() => setSection('proposals')} />
           </main>
         ) : (
           <main className="yard-main yard-split">

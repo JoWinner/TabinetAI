@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { CreatorYardAPI, CreatorYardSnapshot } from '../src/creator/types';
 
 const api: CreatorYardAPI = {
+  getPrivateJob: (reportId) => ipcRenderer.invoke('creator-yard:get-private-job', reportId),
+  requestPrivateBuild: (reportId) => ipcRenderer.invoke('creator-yard:request-private-build', reportId),
   applyLocalCapability: (reportId, digest) => ipcRenderer.invoke('creator-yard:apply-local-capability', reportId, digest),
   getProposal: () => ipcRenderer.invoke('creator-yard:get-proposal'),
   approveProposal: (proposal) => ipcRenderer.invoke('creator-yard:approve-proposal', proposal),

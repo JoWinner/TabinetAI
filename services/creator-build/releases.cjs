@@ -9,7 +9,7 @@ const { digestPattern, sha256 } = require('./source.cjs');
  */
 function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store = new Map() }) {
 
-  function register(candidate) {
+  function register(candidate, { expectedApprovedChanges } = {}) {
     const { installationId, candidateId, releaseId, archive, changeDigests, packageDigest } = candidate;
     if (candidate.status !== 'ready' || !idPattern.test(installationId) || !idPattern.test(candidateId)
         || !releaseIdPattern.test(releaseId) || !Buffer.isBuffer(archive) || !archive.length
@@ -19,10 +19,15 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
     }
     const review = candidate.review === undefined ? undefined : normalizeReview(candidate.review);
     const previous = store.get(installationId);
+    if (candidate.releaseId !== currentRelease()) throw new Error('The official release changed before registration');
+    if (expectedApprovedChanges && JSON.stringify(expectedApprovedChanges) !== JSON.stringify(previous?.approvedChanges ?? [])) {
+      throw new Error('Approved personal changes changed before registration');
+    }
     if (previous?.candidate?.candidateId === candidateId) throw new Error('Candidate already registered');
     store.set(installationId, {
       revision: previous?.revision ?? 0,
-      candidate: { candidateId, releaseId, archive: Buffer.from(archive), packageDigest, review,
+      approvedChanges: previous?.approvedChanges ?? [],
+      candidate: { candidateId, releaseId, archive: Buffer.from(archive), packageDigest, review, changeDigests: [...changeDigests],
         changeDigest: sha256(Buffer.from(JSON.stringify(changeDigests))) },
     });
   }
@@ -43,7 +48,7 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
       changeDigest: candidate.changeDigest, packageDigest, expiresAt,
       ...(candidate.review ? { reviewDigest: reviewDigest(candidate.review) } : {}),
     }, privateKey);
-    store.set(installationId, { ...installation, revision, approval: { expiresAt, manifest } });
+    store.set(installationId, { ...installation, revision, approvedChanges: candidate.changeDigests ?? [], approval: { expiresAt, manifest } });
     return manifest;
   }
 
@@ -66,7 +71,8 @@ function createReleaseBroker({ privateKey, currentRelease, now = Date.now, store
       ...(candidate.review ? { review: structuredClone(candidate.review) } : {}) };
   }
 
-  return { register, approve, download, describe };
+  return { register, approve, download, describe,
+    approvedChanges: (installationId) => [...(store.get(installationId)?.approvedChanges ?? [])] };
 }
 
 module.exports = { createReleaseBroker };

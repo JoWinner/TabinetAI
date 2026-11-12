@@ -9,7 +9,7 @@ const { applyPrivatePatch, checkoutOfficial, digestPattern, sha256 } = require('
  * The installation ID must already come from authentication at the job boundary.
  */
 async function buildPersonal({
-  request, officialMirror, workRoot, resolveRelease, loadPatch, allowedFiles, packageCandidate, review,
+  request, officialMirror, workRoot, resolveRelease, loadPatch, allowedFiles, packageCandidate, review, authorChange, savePatch, onChecking,
 }) {
   const { installationId, releaseId, changeDigests } = request;
   if (typeof installationId !== 'string' || !installationId || typeof releaseId !== 'string'
@@ -36,19 +36,28 @@ async function buildPersonal({
     stage = 'patch-conflict-or-policy';
     const allowed = new Set(allowedFiles);
     for (const patch of patches) applyPrivatePatch(checkout, patch, allowed);
+    stage = 'creator-edit-rejected';
+    const draft = authorChange && await authorChange({ checkout, release, installationId });
+    if (draft) applyPrivatePatch(checkout, draft.patch, allowed);
     stage = 'candidate-check-failed';
-    const archive = await packageCandidate({ checkout, release, installationId });
+    onChecking?.();
+    const result = await packageCandidate({ checkout, release, installationId });
+    const archive = Buffer.isBuffer(result) ? result : result?.archive;
+    const verifiedReview = draft ? normalizeReview({ title: draft.title, summary: draft.summary, checks: result?.checks })
+      : review && normalizeReview(review);
     if (!Buffer.isBuffer(archive) || !archive.length) throw new Error('Candidate archive is empty');
+    const generatedDigest = draft && sha256(draft.patch);
+    if (draft) await savePatch(generatedDigest, draft.patch);
     return {
       status: 'ready',
       candidateId: randomUUID(),
       installationId,
       releaseId,
       baseCommit: release.commit,
-      changeDigests: [...changeDigests],
+      changeDigests: draft ? [...changeDigests, generatedDigest] : [...changeDigests],
       packageDigest: sha256(archive),
       archive: Buffer.from(archive),
-      ...(review ? { review: normalizeReview(review) } : {}),
+      ...(verifiedReview ? { review: verifiedReview } : {}),
     };
   } catch {
     return { status: 'blocked', reason: stage };

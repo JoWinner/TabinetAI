@@ -41,7 +41,15 @@ export interface CreatorProposal {
   review: { title: string; summary: string; checks: string[] };
 }
 
+export interface CreatorJobStatus {
+  id: string;
+  status: 'queued' | 'authoring' | 'checking' | 'ready' | 'blocked' | 'interrupted';
+  updatedAt: string;
+}
+
 export interface CreatorYardAPI {
+  getPrivateJob(reportId: string): Promise<CreatorJobStatus | null | undefined>;
+  requestPrivateBuild(reportId: string): Promise<CreatorJobStatus>;
   getProposal(): Promise<CreatorProposal | null | undefined>;
   approveProposal(proposal: CreatorProposal): Promise<CreatorProposal>;
   stageProposal(proposal: CreatorProposal): Promise<{ sandboxAvailable: boolean }>;

@@ -44,4 +44,4 @@ function applyPrivatePatch(checkout, patch, allowedFiles) {
     'commit', '--no-verify', '-m', 'Apply personal change']);
 }
 
-module.exports = { applyPrivatePatch, checkoutOfficial, digestPattern, sha256 };
+module.exports = { applyPrivatePatch, checkoutOfficial, digestPattern, git, sha256 };

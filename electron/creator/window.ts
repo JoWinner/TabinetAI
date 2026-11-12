@@ -80,6 +80,25 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
   }
 
   ipcMain.handle('creator-yard:open', open);
+  function reportForJob(reportId: unknown) {
+    if (typeof reportId !== 'string') throw new Error('Choose a Creator report.');
+    const report = getReports().find((entry) => entry.id === reportId);
+    if (!report) throw new Error('That Creator report is unavailable.');
+    return report;
+  }
+  ipcMain.handle('creator-yard:get-private-job', (event, reportId: unknown) => {
+    checkSender(event, yard);
+    return releaseClientFromEnvironment()?.getJob(reportForJob(reportId).id);
+  });
+  ipcMain.handle('creator-yard:request-private-build', (event, reportId: unknown) => {
+    checkSender(event, yard);
+    const report = reportForJob(reportId);
+    const client = releaseClientFromEnvironment();
+    if (!client || report.state !== 'reported' || report.localProposal) {
+      throw new Error('This report cannot request a private build.');
+    }
+    return client.requestJob(report);
+  });
   ipcMain.handle('creator-yard:get-proposal', (event) => {
     checkSender(event, yard);
     return releaseClientFromEnvironment()?.get();
@@ -128,7 +147,7 @@ export function registerCreatorYard(owner: BrowserWindow, { getReports, openGoal
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 
