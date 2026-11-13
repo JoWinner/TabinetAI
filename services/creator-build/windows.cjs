@@ -1,5 +1,5 @@
 const { execFile } = require('node:child_process');
-const { cp, mkdtemp, readFile, rm, stat } = require('node:fs/promises');
+const { cp, mkdtemp, readFile, rename, rm, stat } = require('node:fs/promises');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { sha256 } = require('./source.cjs');
@@ -10,7 +10,7 @@ const execute = promisify(execFile);
  * Use only inside a disposable Windows build environment. The seed and
  * verification callback come from the operator, independently of the patch.
  */
-function createWindowsPackager({ npmCli, dependencySeed, lockDigest, verifyCandidate, run = execute }) {
+function createWindowsPackager({ npmCli, dependencySeed, lockDigest, verifyCandidate, moveDependencies = false, run = execute }) {
   if (!path.isAbsolute(npmCli) || !path.isAbsolute(dependencySeed) || typeof verifyCandidate !== 'function') {
     throw new Error('Windows packaging requires an operator toolchain and an independent check');
   }
@@ -22,7 +22,9 @@ function createWindowsPackager({ npmCli, dependencySeed, lockDigest, verifyCandi
     if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?$/i.test(version)) {
       throw new Error('Invalid package version');
     }
-    await cp(dependencySeed, path.join(checkout, 'node_modules'), { recursive: true, verbatimSymlinks: true });
+    const dependencies = path.join(checkout, 'node_modules');
+    if (moveDependencies) await rename(dependencySeed, dependencies);
+    else await cp(dependencySeed, dependencies, { recursive: true, verbatimSymlinks: true });
     const options = { cwd: checkout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
     await run(process.execPath, [npmCli, 'run', 'package:win'], options);
     const appDirectory = path.join(checkout, 'release', version, 'win-unpacked');

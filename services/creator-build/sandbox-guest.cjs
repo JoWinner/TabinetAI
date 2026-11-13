@@ -23,6 +23,7 @@ async function main() {
     const packageCandidate = createWindowsPackager({
       npmCli: path.join(seed, 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
       dependencySeed: path.join(seed, 'node_modules'),
+      moveDependencies: true,
       lockDigest: job.lockDigest,
       async verifyCandidate(context) {
         failure = 'acceptance-check-failed';
