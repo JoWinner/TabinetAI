@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { createPublicKey } from 'node:crypto';
 import path from 'node:path';
@@ -47,7 +47,7 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
       probe: sandbox.probe, open: sandbox.open,
     });
     return { launcher, sandbox, status: async () => ({
-      ...await launcher.status(), available: sandbox.available(), isOpen: await sandbox.isOpen(),
+      ...await launcher.status(), available: sandbox.available(), ...await sandbox.status(),
     }) };
   }
 
@@ -166,10 +166,15 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
     checkSender(event, yard);
     return (await getManagedLauncher())?.status();
   });
+  ipcMain.handle('creator-yard:open-sandbox-setup', (event) => {
+    checkSender(event, yard);
+    if (process.platform !== 'win32') throw new Error('Windows Sandbox setup is available on Windows.');
+    return shell.openExternal('ms-settings:optionalfeatures');
+  });
   async function useManagedLauncher(event: IpcMainInvokeEvent) {
     checkSender(event, yard);
     const installation = await getManagedLauncher();
-    if (!installation || !(await installation.status()).available) {
+    if (!installation || !installation.sandbox.available()) {
       throw new Error('Windows Sandbox must be enabled for the personal launcher.');
     }
     return installation;
@@ -283,7 +288,7 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint', 'managed-status', 'activate-build', 'launch-build', 'close-build', 'rollback-build', 'transfer-to-build', 'rebuild-job']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint', 'managed-status', 'open-sandbox-setup', 'activate-build', 'launch-build', 'close-build', 'rollback-build', 'transfer-to-build', 'rebuild-job']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

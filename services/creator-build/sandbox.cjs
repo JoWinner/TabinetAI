@@ -1,11 +1,11 @@
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { createReadStream, existsSync } = require('node:fs');
+const { createReadStream } = require('node:fs');
 const { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
-const { offlineSandboxConfiguration, stopOwnedSandbox } = require('../../tools/personal-launcher/windows-sandbox.cjs');
+const { offlineSandboxConfiguration, sandboxCliAvailable, stopOwnedSandbox } = require('../../tools/personal-launcher/windows-sandbox.cjs');
 const { archiveDigest } = require('../../tools/personal-launcher/staging.cjs');
 const { sha256 } = require('./source.cjs');
 const { atomicWrite } = require('./jobs.cjs');
@@ -51,7 +51,7 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
   }
 
   async function build({ checkout, release, onProgress = () => {} }) {
-    if (process.platform !== 'win32' || !existsSync(sandboxCli)) {
+    if (!sandboxCliAvailable(sandboxCli)) {
       throw runnerFailure('windows-sandbox-unavailable');
     }
     const lockDigest = sha256(await readFile(path.join(checkout, 'package-lock.json')));

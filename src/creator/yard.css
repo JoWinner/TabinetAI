@@ -149,6 +149,7 @@ h1, h2, h3 { line-height: 1.22; overflow-wrap: anywhere; }
 }
 
 .yard-refresh { margin-top: 12px; }
+.yard-sandbox-heading { margin-top: 18px; }
 .yard-refresh:disabled { opacity: .55; }
 .yard-proposal-row {
   display: grid;

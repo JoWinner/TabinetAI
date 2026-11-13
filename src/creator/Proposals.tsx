@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Check, GitPullRequest, RefreshCw } from 'lucide-react';
 import { buildFailureLabel, buildStatusLabel } from './PrivateBuildReport';
-import type { CreatorJobStatus, CreatorProposal, ManagedBuild, ManagedStatus } from './types';
+import type { CreatorJobStatus, CreatorProposal, ManagedBuild, ManagedStatus, SandboxSession } from './types';
+
+const sessionLabels: Record<SandboxSession, string> = {
+  setup: 'Setup needed',
+  closed: 'Closed',
+  opening: 'Opening personal version…',
+  personal: 'Open · Personal version running',
+  building: 'In use by a Creator build',
+  checking: 'Checking a personal version…',
+  closing: 'Closing personal version…',
+  other: 'In use by another session',
+  unknown: 'Windows could not confirm the session status',
+};
 
 function versionLabel(build: ManagedBuild) {
   return 'Personal revision ' + build.revision + (build.releaseId ? ' · ' + build.releaseId : '');
@@ -19,6 +31,7 @@ export default function Proposals() {
   const [rebuild, setRebuild] = useState<CreatorJobStatus | null>();
   const [retrying, setRetrying] = useState(false);
   const [versionNotice, setVersionNotice] = useState('');
+  const sessionBusy = managed && ['opening', 'building', 'checking', 'closing', 'other'].includes(managed.session);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -40,9 +53,6 @@ export default function Proposals() {
       }
     }
     void loadRebuild();
-    void window.creatorYard.managedStatus().then((status) => {
-      if (active) setManaged(status);
-    }).catch(() => { if (active) setVersionNotice('The personal launcher status could not be read.'); });
     void window.creatorYard.getProposal().then((result) => {
       if (!active) return;
       setProposal(result);
@@ -50,6 +60,25 @@ export default function Proposals() {
     }).catch(() => {
       if (active) setState('failed');
     });
+    return () => { active = false; clearTimeout(timer); };
+  }, [attempt]);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function checkStatus() {
+      try {
+        const status = await window.creatorYard.managedStatus();
+        if (!active) return;
+        setManaged(status);
+        if (!status) return;
+      } catch {
+        if (!active) return;
+        setVersionNotice('The personal launcher status could not be read.');
+      }
+      timer = setTimeout(() => void checkStatus(), 4000);
+    }
+    void checkStatus();
     return () => { active = false; clearTimeout(timer); };
   }, [attempt]);
 
@@ -156,10 +185,20 @@ export default function Proposals() {
         {managed && <section className="yard-rail-heading" aria-label="Personal versions">
           <h3>Active version</h3>
           <p>{managed.active ? versionLabel(managed.active) : 'Official installation'}</p>
-          {!managed.available && <p>Enable Windows Sandbox to activate and open personal versions.</p>}
-          {managed.active && <button className="yard-link yard-refresh" disabled={!!busyAction || !managed.available}
+          <h3 className="yard-sandbox-heading">Windows Sandbox status</h3>
+          <p role="status">{sessionLabels[managed.session]}</p>
+          {managed.session === 'setup' && <>
+            <p>In Settings, choose <strong>More Windows features</strong>, select <strong>Windows Sandbox</strong>, then choose <strong>OK</strong>. Restart if Windows asks. Open Windows Sandbox once from Start, then return here.</p>
+            <button className="yard-link yard-refresh" onClick={() => {
+              void window.creatorYard.openSandboxSetup().catch(() => setVersionNotice(
+                'Open Start and search for “Turn Windows features on or off” to continue setup.',
+              ));
+            }}>Open Windows optional features</button>
+          </>}
+          {managed.session === 'other' && <p>Close the other Windows Sandbox session before using a personal version.</p>}
+          {managed.active && <button className="yard-link yard-refresh" disabled={!!busyAction || !managed.available || sessionBusy}
             onClick={() => void useVersion('launch')}>{busyAction === 'launch' ? 'Opening…'
-              : managed.isOpen ? 'Return to active version' : 'Open active version'}</button>}
+              : managed.session === 'personal' ? 'Return to active version' : 'Open active version'}</button>}
           {managed.isOpen && <>
             <p>Save your work in the personal version before closing its Sandbox.</p>
             <button className="yard-link yard-refresh" disabled={!!busyAction}
@@ -167,7 +206,7 @@ export default function Proposals() {
           </>}
           {managed.previous && <>
             <p>Rollback restores {versionLabel(managed.previous)} and its separate profile.</p>
-            <button className="yard-link yard-refresh" disabled={!!busyAction || !managed.available || managed.isOpen}
+            <button className="yard-link yard-refresh" disabled={!!busyAction || !managed.available || managed.isOpen || sessionBusy}
               onClick={() => void useVersion('rollback')}>{busyAction === 'rollback' ? 'Checking previous build…' : 'Roll back'}</button>
           </>}
         </section>}
@@ -222,7 +261,7 @@ export default function Proposals() {
                 <strong role="status">{trialRequested ? "Isolated trial requested." : staged
                   ? "Personal build verified and staged." : "Approval verified for this installation."}</strong>
                 {managed && managed.active?.id !== proposal.candidateId && <button className="yard-primary"
-                  disabled={!!busyAction || !managed.available || managed.isOpen} onClick={() => void useVersion('activate', proposal)}>
+                  disabled={!!busyAction || !managed.available || managed.isOpen || sessionBusy} onClick={() => void useVersion('activate', proposal)}>
                   {busyAction === 'activate' ? 'Verifying package and startup…' : 'Activate approved build'}
                 </button>}
                 {!managed && !staged && <button className="yard-primary" disabled={!!busyAction} onClick={() => void prepare(proposal)}>

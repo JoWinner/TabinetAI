@@ -100,6 +100,9 @@ export default function PrivateBuildReport({ report, showProposals }: { report: 
       <h3>Private app build</h3>
       {job && <p role="status">{buildStatusLabel(job)}</p>}
       {job && buildFailureLabel(job) && <p>{buildFailureLabel(job)}</p>}
+      {job?.status === 'blocked' && job.reason === 'windows-sandbox-unavailable' && (
+        <button className="yard-link yard-refresh" onClick={showProposals}>See Windows Sandbox setup</button>
+      )}
       {error && <p role="alert">{error}</p>}
       {job === null && report.state === 'reported' && (
         <p>The request sends the operation and expected result to the private build service. Saved files stay in TabinetAI.</p>

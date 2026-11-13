@@ -1,13 +1,12 @@
 const { execFile } = require('node:child_process');
 const { constants, createPublicKey, publicEncrypt, randomBytes, randomUUID } = require('node:crypto');
-const { existsSync } = require('node:fs');
 const { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
 const { archiveDigest } = require('./staging.cjs');
-const { offlineSandboxConfiguration, stopOwnedSandbox } = require('./windows-sandbox.cjs');
+const { offlineSandboxConfiguration, sandboxCliAvailable, stopOwnedSandbox, querySandboxSession } = require('./windows-sandbox.cjs');
 const { atomicWrite } = require('../../services/creator-build/jobs.cjs');
 
 const execute = promisify(execFile);
@@ -16,21 +15,39 @@ const profileFolder = 'C:\\TabinetPersonalProfile';
 const result = 'C:\\TabinetLaunchResult';
 
 function createSandboxLauncher({ sandboxCli, root }) {
-  const available = () => process.platform === 'win32' && existsSync(sandboxCli);
+  const available = () => sandboxCliAvailable(sandboxCli);
   const sessionFile = path.join(root, 'sandbox-session.json');
+  const buildSessionFile = path.join(root, '..', 'sandbox-jobs', 'pending-build.json');
   let pending = Promise.resolve();
+  let activity;
 
-  async function liveSession() {
-    const session = await readFile(sessionFile, 'utf8').then(JSON.parse, error => {
+  async function readSession(file) {
+    const session = await readFile(file, 'utf8').then(JSON.parse, error => {
       if (error.code !== 'ENOENT') throw error;
     });
     if (session && !/^[a-f0-9-]{36}$/.test(session.id)) throw new Error('The saved Windows Sandbox session is invalid.');
     return session;
   }
 
+  async function querySession(personal) {
+    try {
+      const build = await readSession(buildSessionFile);
+      return await querySandboxSession(sandboxCli, personal?.id, build?.id);
+    } catch {
+      return 'unknown';
+    }
+  }
+
   async function run({ build, archive, profile, handoff }, probe) {
     if (!available()) throw new Error('Windows Sandbox is required for personal builds.');
-    const session = await liveSession();
+    let session = await readSession(sessionFile);
+    const state = await querySession(session);
+    if (session && !['personal', 'unknown'].includes(state)) {
+      await rm(sessionFile, { force: true });
+      session = undefined;
+    }
+    if (state === 'building') throw new Error('Creator is using Windows Sandbox to build an update. Try again when the build finishes.');
+    if (state === 'other') throw new Error('Another Windows Sandbox session is open. Close it before opening a personal version.');
     const options = { windowsHide: true, timeout: 90_000 };
     if (session) {
       if (probe || handoff || session.buildId !== build.id) {
@@ -91,25 +108,35 @@ function createSandboxLauncher({ sandboxCli, root }) {
     }
   }
 
-  function queue(task) {
-    const operation = pending.then(task);
+  function queue(task, state) {
+    const operation = pending.then(async () => {
+      activity = state;
+      try { return await task(); }
+      finally { activity = undefined; }
+    });
     pending = operation.catch(() => {});
     return operation;
   }
 
   return {
     available,
-    async isOpen() { return !!await liveSession(); },
-    probe: context => queue(() => run(context, true)),
+    async status() {
+      if (!available()) return { session: 'setup', isOpen: false };
+      if (activity) return { session: activity, isOpen: false };
+      const personal = await readSession(sessionFile);
+      const session = await querySession(personal);
+      return { session, isOpen: session === 'personal' || (session === 'unknown' && !!personal) };
+    },
+    probe: context => queue(() => run(context, true), 'checking'),
     async open(context) {
-      if (!await queue(() => run(context, false))) throw new Error('The selected build did not start in Windows Sandbox.');
+      if (!await queue(() => run(context, false), 'opening')) throw new Error('The selected build did not start in Windows Sandbox.');
     },
     close: () => queue(async () => {
-      const session = await liveSession();
+      const session = await readSession(sessionFile);
       if (!session) return;
       await stopOwnedSandbox(sandboxCli, session.id);
       await rm(sessionFile, { force: true });
-    }),
+    }, 'closing'),
   };
 }
 

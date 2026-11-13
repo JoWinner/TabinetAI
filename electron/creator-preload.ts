@@ -11,6 +11,7 @@ const api: CreatorYardAPI = {
   stageProposal: (proposal) => ipcRenderer.invoke('creator-yard:stage-proposal', proposal),
   openTrial: (proposal) => ipcRenderer.invoke('creator-yard:open-trial', proposal),
   managedStatus: () => ipcRenderer.invoke('creator-yard:managed-status'),
+  openSandboxSetup: () => ipcRenderer.invoke('creator-yard:open-sandbox-setup'),
   activateBuild: (proposal) => ipcRenderer.invoke('creator-yard:activate-build', proposal),
   launchBuild: () => ipcRenderer.invoke('creator-yard:launch-build'),
   closeBuild: () => ipcRenderer.invoke('creator-yard:close-build'),

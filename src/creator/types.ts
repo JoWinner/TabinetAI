@@ -55,7 +55,8 @@ export interface CreatorJobStatus {
 
 export interface ManagedBuild { id: string; digest: string; revision: number; releaseId?: string }
 export interface ManagedVersions { active: ManagedBuild | null; previous: ManagedBuild | null }
-export interface ManagedStatus extends ManagedVersions { available: boolean; isOpen: boolean }
+export type SandboxSession = 'setup' | 'closed' | 'opening' | 'personal' | 'building' | 'checking' | 'closing' | 'other' | 'unknown';
+export interface ManagedStatus extends ManagedVersions { available: boolean; isOpen: boolean; session: SandboxSession }
 
 export interface CreatorYardAPI {
   getPrivateJob(reportId: string): Promise<CreatorJobStatus | null | undefined>;
@@ -66,6 +67,7 @@ export interface CreatorYardAPI {
   stageProposal(proposal: CreatorProposal): Promise<{ sandboxAvailable: boolean }>;
   openTrial(proposal: CreatorProposal): Promise<void>;
   managedStatus(): Promise<ManagedStatus | undefined>;
+  openSandboxSetup(): Promise<void>;
   activateBuild(proposal: CreatorProposal): Promise<ManagedStatus>;
   launchBuild(): Promise<ManagedStatus>;
   closeBuild(): Promise<ManagedStatus>;

@@ -1,5 +1,5 @@
 const { execFile, spawn } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { existsSync, lstatSync } = require('node:fs');
 const { mkdtemp, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -68,6 +68,35 @@ function sandboxAvailable() {
   return !!sandboxExecutable();
 }
 
+function sandboxCliAvailable(cli) {
+  // Windows app execution aliases must be inspected without following the reparse point.
+  return process.platform === 'win32' && !!lstatSync(cli, { throwIfNoEntry: false });
+}
+
+function sandboxSessionStatus(stdout, personalId, buildId) {
+  const inventory = JSON.parse(stdout);
+  const entries = Array.isArray(inventory) ? inventory
+    : inventory?.WindowsSandboxEnvironments ?? inventory?.sessions ?? inventory?.items;
+  if (!Array.isArray(entries)) throw new Error('Windows returned an unfamiliar Sandbox session list.');
+  const ids = new Set();
+  for (const entry of entries) {
+    const id = entry?.Id ?? entry?.id ?? entry?.ID;
+    if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) {
+      throw new Error('Windows returned an invalid Sandbox session ID.');
+    }
+    const state = entry.State ?? entry.state ?? entry.Status ?? entry.status;
+    if (String(state).toLowerCase() !== 'stopped') ids.add(id.toLowerCase());
+  }
+  if (ids.has(personalId?.toLowerCase())) return 'personal';
+  if (ids.has(buildId?.toLowerCase())) return 'building';
+  return ids.size ? 'other' : 'closed';
+}
+
+async function querySandboxSession(cli, personalId, buildId) {
+  const { stdout } = await execute(cli, ['list', '--raw'], { windowsHide: true, timeout: 4000 });
+  return sandboxSessionStatus(stdout, personalId, buildId);
+}
+
 async function stopOwnedSandbox(cli, id, run = execute) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid Windows Sandbox session ID.');
   const options = { windowsHide: true, timeout: 30_000 };
@@ -75,7 +104,7 @@ async function stopOwnedSandbox(cli, id, run = execute) {
     await run(cli, ['stop', '--id', id], options);
   } catch (error) {
     const { stdout } = await run(cli, ['list', '--raw'], options);
-    if (JSON.stringify(JSON.parse(stdout)).toLowerCase().includes(id.toLowerCase())) throw error;
+    if (sandboxSessionStatus(stdout, id) === 'personal') throw error;
   }
 }
 
@@ -93,4 +122,5 @@ async function openSandboxTrial(staged) {
   });
 }
 
-module.exports = { sandboxAvailable, sandboxConfiguration, openSandboxTrial, offlineSandboxConfiguration, stopOwnedSandbox };
+module.exports = { sandboxAvailable, sandboxCliAvailable, sandboxConfiguration, openSandboxTrial, offlineSandboxConfiguration, stopOwnedSandbox,
+  sandboxSessionStatus, querySandboxSession };
