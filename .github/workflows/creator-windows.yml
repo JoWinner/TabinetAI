@@ -34,7 +34,8 @@ jobs:
           package-manager-cache: false
       - run: npm ci --no-audit --no-fund
       - run: node --test scripts/creator-*-check.cjs
-      - run: npm run package:win
+      - id: package
+        run: npm run package:win
       - name: Build and install Windows Setup
         run: |
           $version = node -p "require('./package.json').version"
@@ -43,8 +44,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = Get-Item "release/$version/TabinetAI-Windows-$version-Setup.exe"
           $destination = Join-Path $env:RUNNER_TEMP 'tabinetai-setup-check'
+          $started = Get-Date
           $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$destination" -PassThru -Wait
-          if ($install.ExitCode -ne 0) { throw "Windows Setup returned exit code $($install.ExitCode)." }
+          if ($install.ExitCode -ne 0) {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001; StartTime = $started } -ErrorAction SilentlyContinue |
+              Where-Object Message -Match 'TabinetAI' | Select-Object -First 3 -ExpandProperty Message
+            throw "Windows Setup returned exit code $($install.ExitCode)."
+          }
           if (!(Test-Path (Join-Path $destination 'TabinetAI.exe') -PathType Leaf)) {
             throw 'Windows Setup did not install TabinetAI at the requested location.'
           }
@@ -52,8 +58,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($setup.Name)" | Set-Content -LiteralPath ($setup.FullName + '.sha256') -Encoding ascii
-      - id: handoff
-        run: node scripts/creator-local-resume-electron.cjs --handoff
+      - run: node scripts/creator-local-resume-electron.cjs --handoff
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tabinetai-windows-setup
@@ -69,7 +74,7 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Verify packaged personal capability with a fixture patch
-        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: node scripts/creator-personal-windows-smoke.cjs
 
   electron-smoke:
