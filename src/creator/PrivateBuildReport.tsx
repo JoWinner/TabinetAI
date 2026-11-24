@@ -22,6 +22,7 @@ const blockedReasons: Record<string, string> = {
   'build-inputs-unpinned': 'This official release has no matching pinned build inputs.',
   'build-seed-unavailable': 'The pinned Windows build seed is missing or its checksum changed.',
   'sandbox-packaging-failed': 'The Windows runner failed while preparing or packaging the candidate.',
+  'sandbox-app-control-blocked': 'Windows security blocked a program Creator needs inside the sandbox. This update needs a compatible build environment.',
   'acceptance-check-failed': 'The candidate failed an independent acceptance check.',
   'sandbox-result-invalid': 'The runner returned an invalid package or checksum.',
   'sandbox-build-interrupted': 'The runner stopped responding before it returned a result.',

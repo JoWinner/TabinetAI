@@ -18,7 +18,7 @@ async function main() {
   const seed = path.join(work, 'seed');
   const verify = require('./acceptance.cjs');
   let checks;
-  let failure = 'sandbox-packaging-failed';
+  let checking = false;
   try {
     const packageCandidate = createWindowsPackager({
       npmCli: path.join(seed, 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
@@ -26,11 +26,11 @@ async function main() {
       moveDependencies: true,
       lockDigest: job.lockDigest,
       async verifyCandidate(context) {
-        failure = 'acceptance-check-failed';
+        checking = true;
         await status('verifying');
         checks = await verify(context);
         if (!Array.isArray(checks) || !checks.length) throw new Error('The acceptance check returned no results.');
-        failure = 'sandbox-packaging-failed';
+        checking = false;
       },
     });
     await status('packaging');
@@ -38,10 +38,10 @@ async function main() {
     await writeFile(path.join(output, 'package.zip'), archive, { flag: 'wx' });
     await status('complete', { digest: sha256(archive), checks: ['Windows x64 package built offline', ...checks] });
   } catch {
-    await status('failed', { reason: failure });
+    process.exitCode = checking ? 2 : 1;
   }
 }
 
-main().catch(async () => {
-  await status('failed', { reason: 'sandbox-packaging-failed' });
+main().catch(() => {
+  process.exitCode = 1;
 });

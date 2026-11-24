@@ -78,7 +78,7 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
       await mkdir(output);
       const snapshot = path.join(input, 'source.tar');
       // Git archive reads the final committed tree and carries no checkout metadata or remotes.
-      await run('git', ['-C', checkout, 'archive', '--format=tar', '--output=' + snapshot, 'HEAD'], {
+      await run('git', ['-C', checkout, '-c', 'core.autocrlf=false', 'archive', '--format=tar', '--output=' + snapshot, 'HEAD'], {
         windowsHide: true, timeout: 60_000,
       });
       await Promise.all([
@@ -107,7 +107,8 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
           onProgress(lastStage);
         }
         if (status?.stage === 'failed') {
-          throw runnerFailure(status.reason === 'acceptance-check-failed' ? status.reason : 'sandbox-packaging-failed');
+          const knownReasons = ['acceptance-check-failed', 'sandbox-app-control-blocked'];
+          throw runnerFailure(knownReasons.includes(status.reason) ? status.reason : 'sandbox-packaging-failed');
         }
         if (status?.stage === 'complete') {
           // Shut down the guest before reading results from its writable mapping.
