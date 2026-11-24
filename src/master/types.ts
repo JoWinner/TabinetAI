@@ -42,6 +42,7 @@ export interface CapabilityCheckpoint {
 export interface SavedCreatorReport {
   checkpoint: CapabilityCheckpoint; goalTitle: string; minionNumber: number;
   closedAt?: string; closeReason?: CreatorReportEnd;
+  appliedCapability?: { digest: string; artifactId: string };
   localProposal?: LocalCapabilityProposal; preparationError?: string;
 }
 export type MinionStatus = 'waiting' | 'opening' | 'working' | 'asking' | 'manual' | 'done' | 'attention' | 'stopped';
