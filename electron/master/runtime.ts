@@ -20,7 +20,8 @@ import { buildLocalCsvPlan, runLocalCsvPlan } from '../creator/local-csv';
 import { exportCheckpoint } from '../creator/handoff';
 import { closeCreatorReports, creatorReports, saveCreatorReport } from '../creator/reports';
 import { registerCreatorYard } from '../creator/window';
-import { hasPersonalLineCount, lineCountOperation, runPersonalLineCount } from '../creator/personal-text';
+import { executeTextSteps, hasPersonalLineCount, lineCountOperation, runPersonalLineCount } from '../creator/personal-text';
+import { requireActiveCapability } from '../creator/capability-updates';
 import { removeConsumedSandboxInput } from '../creator/sandbox-handoff';
 import { ArtifactStore } from './artifacts';
 import mammoth from 'mammoth';
@@ -440,7 +441,7 @@ export class MasterRuntime {
     this.message('Master',`Retrying ${selected.length} unfinished assignment${selected.length===1?'':'s'}. Completed findings are kept.`);
     this.status('creating','Preparing to continue your unfinished work…');this.beginRun(revision,this.abort.signal,!!transferred);
   }
-  async applyLocalCapability(reportId: string, digest: string): Promise<void> {
+  async applyLocalCapability(reportId: string, digest: string, textUpdate = false): Promise<void> {
     if (this.creatorWork) throw Error('A Creator tool is already running for this goal.');
     const controller = new AbortController();
     const { signal } = controller;
@@ -450,7 +451,9 @@ export class MasterRuntime {
       const proposal = report?.localProposal;
       const checkpoint = report?.checkpoint;
       const minion = checkpoint && this.state.minions.find((entry) => entry.id === checkpoint.minionId);
-      if (!report || !proposal || !checkpoint || !minion || !this.state.plan || proposal.plan.digest !== digest) {
+      if (!report || !checkpoint || !minion || !this.state.plan || (textUpdate
+        ? checkpoint.inputs.length !== 1 || checkpoint.request.operation.trim().toLowerCase() !== lineCountOperation.toLowerCase() || !!this.state.handoffMinionId
+        : proposal?.plan.digest !== digest)) {
         throw Error('This Creator proposal is unavailable.');
       }
       const ensureCurrent = () => {
@@ -463,17 +466,26 @@ export class MasterRuntime {
         this.checkBudget();
       };
       ensureCurrent();
-      const plan = buildLocalCsvPlan(checkpoint);
-      if (plan.digest !== digest) throw Error('The local tool no longer matches the reviewed proposal.');
+      const textSteps = textUpdate ? await requireActiveCapability(digest) : undefined;
       const inputs = await readCapabilityInputs(checkpoint, {
         id: this.state.id, revision: checkpoint.goalRevision,
-      }, minion, signal);
-      const result = runLocalCsvPlan(plan, inputs);
+      }, minion, signal, textUpdate ? 8 * 1024 * 1024 : Infinity);
+      let output;
+      let finding;
+      if (textSteps) {
+        finding = 'Nonblank lines: ' + executeTextSteps(textSteps,inputs[0]);
+        output = { name: 'line-count.txt', format: 'txt' as const, content: finding + '\n' };
+      } else {
+        const plan = buildLocalCsvPlan(checkpoint);
+        if (plan.digest !== digest) throw Error('The local tool no longer matches the reviewed proposal.');
+        const result = runLocalCsvPlan(plan, inputs);
+        output = { name: 'combined-inputs.csv', format: 'csv' as const, rows: result.rows };
+        finding = 'Creator saved combined-inputs.csv with ' + result.dataRows + ' data rows.';
+      }
       ensureCurrent();
-      const artifact = await artifactRoot().create(this.state.id, {
-        name: 'combined-inputs.csv', format: 'csv', rows: result.rows,
-      }, { signal, settings: this.settings() });
+      const artifact = await artifactRoot().create(this.state.id, output, { signal, settings: this.settings() });
       if (!['creating', 'working', 'paused'].includes(this.state.stage)) await this.execution;
+      if (textUpdate) await requireActiveCapability(digest);
       ensureCurrent();
 
       const savedAt = new Date().toISOString();
@@ -482,7 +494,7 @@ export class MasterRuntime {
       minion.creatorCheckpoint = undefined;
       if (this.state.handoffMinionId === minion.id) this.state.handoffMinionId = undefined;
       minion.creatorOutputId = artifact.id;
-      minion.result = 'Creator saved ' + artifact.name + ' with ' + result.dataRows + ' data rows.';
+      minion.result = finding;
       minion.evidence = [...(minion.evidence ?? []), {
         url: 'tabinet-workspace://local', label: 'Creator output', value: minion.result, capturedAt: savedAt,
       }];
@@ -1316,11 +1328,11 @@ export function registerMaster(owner:BrowserWindow, transferredGoal?:MasterState
       if (!runtime) throw new Error('That goal is unavailable.');
       select(runtime.state.id);
     },
-    applyLocalCapability: (reportId, digest) => {
+    applyLocalCapability: (reportId, digest, textUpdate) => {
       const runtime = [...runtimes.values()].find(({ state }) => state.creatorReports?.some((entry) => entry.checkpoint.id === reportId));
       if (!runtime) throw new Error('That Creator proposal is unavailable.');
       canRun(runtime);
-      return runtime.applyLocalCapability(reportId, digest);
+      return runtime.applyLocalCapability(reportId, digest, textUpdate);
     },
     exportCheckpoint: (reportId) => {
       const runtime = [...runtimes.values()].find(({ state }) => state.creatorReports?.some((entry) => entry.checkpoint.id === reportId));

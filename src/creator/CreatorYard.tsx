@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, ClipboardList, Clock3, FileText, GitPullRequest } from 'lucide-react';
 import Proposals from './Proposals';
+import CapabilityUpdate from './CapabilityUpdate';
 import PrivateBuildReport from './PrivateBuildReport';
 import type { CreatorLogEntry, CreatorReport, CreatorYardSnapshot } from './types';
 
@@ -55,6 +56,7 @@ function ReportDetail({ report, showProposals, handoffAvailable }: {
   const [exported, setExported] = useState(false);
   const [resuming, setResuming] = useState(false);
   const proposal = report.localProposal;
+  const textUpdate = !report.transferred && report.fileCount === 1 && report.operation.trim().toLowerCase() === 'count nonblank lines';
   const applied = report.events.some((event) => event.kind === 'capability-applied');
   async function apply(digest: string) {
     setError('');
@@ -110,7 +112,8 @@ function ReportDetail({ report, showProposals, handoffAvailable }: {
         </ul>
         <p>Checked output has {proposal.dataRows} data rows and {proposal.removedRows} duplicates removed.</p>
       </section>}
-      {!proposal && !report.transferred && report.state !== "needs-verification" && <PrivateBuildReport report={report} showProposals={showProposals} />}
+      {textUpdate && !proposal && report.state !== 'needs-verification' && <CapabilityUpdate report={report} />}
+      {!textUpdate && !proposal && !report.transferred && report.state !== "needs-verification" && <PrivateBuildReport report={report} showProposals={showProposals} />}
       <section className="yard-block">
         <h3>Activity</h3>
         <Timeline report={report} />

@@ -1,6 +1,10 @@
 # Creator private-release pilot
 
-## One Windows installation
+## Capability updates in the official Windows app
+
+For **Count nonblank lines**, open the blocked report in Creator’s Yard and select **Build capability update**. The configured model proposes steps from the installed text operations. Tabinet checks those steps on known inputs before displaying the revision for approval. Select **Approve and activate update**, then **Resume Minion**. The original goal uses its saved file after verifying its identity and contents. Proposals shows the active revision and its rollback control. Each installation signs its own update records. A different official commit requires a new review.
+
+## Full personal Windows builds
 
 The pilot uses the private GitHub repository for official source and CI. Personal source, build results and enrollment stay on the PC. Enable Windows Sandbox on Windows Pro, restart if Windows prompts you, and open Windows Sandbox once from Start to finish installing the client and its `wsb.exe` command.
 
@@ -86,6 +90,6 @@ The coordinator entry point is `services/creator-build/service.cjs`. The app sta
 
 ## Official Windows installer
 
-The repository's Windows verification workflow builds the NSIS Setup executable, installs it in a disposable GitHub-hosted Windows runner, and tests managed activation and rollback against the installed application. The `tabinetai-windows-setup` artifact contains the installer and its SHA-256 checksum. Use the installer and checksum from the same successful run when promoting an official version to the private TabinetAI GitHub Releases page. This installer currently has no Windows code-signing certificate. Creator's per-installation manifests use a separate Ed25519 key.
+The repository's Windows verification workflow builds the NSIS Setup executable, installs it in a disposable GitHub-hosted Windows runner, and tests managed activation and rollback against the installed application. A manual workflow run with **Retain the verified installer** selected stores the `tabinetai-windows-setup` artifact. It contains the installer and its SHA-256 checksum. Use the installer and checksum from the same successful run when promoting an official version to the private TabinetAI GitHub Releases page. This installer currently has no Windows code-signing certificate. Creator's per-installation manifests use a separate Ed25519 key.
 
 GitHub Releases can distribute the official installer without a hosting account. A single-installation Creator service can listen on loopback without a public endpoint. It still needs a model connection and an isolated Windows packaging environment before it can build private updates.

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, GitPullRequest, RefreshCw } from 'lucide-react';
+import CapabilityUpdate from './CapabilityUpdate';
 import { buildFailureLabel, buildStatusLabel } from './PrivateBuildReport';
 import type { CreatorJobStatus, CreatorProposal, ManagedBuild, ManagedStatus, SandboxSession } from './types';
 
@@ -176,6 +177,7 @@ export default function Proposals() {
             </button>
           )}
         </div>
+        <CapabilityUpdate />
         {state === 'ready' && proposal && (
           <div className="yard-proposal-row">
             <strong>{proposal.review.title}</strong>

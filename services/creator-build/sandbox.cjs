@@ -86,7 +86,7 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
           copyFile(path.join(runnerSource, file), path.join(input, file))),
         copyFile(acceptanceCheck, path.join(input, 'acceptance.cjs')),
         writeFile(path.join(input, 'job.json'), JSON.stringify({
-          lockDigest, nodeVersion: release.nodeVersion, seedDigest: release.seedDigest,
+          lockDigest, nodeVersion: release.nodeVersion, seedDigest: release.seedDigest, officialCommit: release.commit,
           sourceDigest: await archiveDigest(snapshot),
         })),
       ]);

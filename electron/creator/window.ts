@@ -11,13 +11,15 @@ import { validateHandoff, type GoalHandoff } from './handoff';
 import { checkpointProtectionAvailable, checkpointSizeLimit, protectCheckpoint } from './checkpoint-protection';
 import { creatorPilotClient, creatorPilotError, creatorPilotManagedConfig } from './pilot';
 import { sealSandboxHandoff } from './sandbox-handoff';
+import { buildCapabilityUpdate, capabilityStatus, changeCapability } from './capability-updates';
+import { lineCountOperation } from './personal-text';
 import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
 import type { MasterState } from '../../src/master/types';
 
 interface YardOptions {
   getReports: () => CreatorReport[];
   openGoal: (reportId: string) => void;
-  applyLocalCapability?: (reportId: string, digest: string) => Promise<void>;
+  applyLocalCapability?: (reportId: string, digest: string, textUpdate?: boolean) => Promise<void>;
   exportCheckpoint?: (reportId: string) => Promise<GoalHandoff>;
   importCheckpoint?: (goal: MasterState) => void;
   resumeCheckpoint?: (reportId: string) => Promise<void>;
@@ -129,6 +131,32 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
     if (error) throw new Error(error);
     return creatorPilotClient() ?? releaseClientFromEnvironment();
   }
+  function textReport(id: unknown) {
+    const report = reportForJob(id);
+    if (report.state !== 'reported' || report.transferred || report.fileCount !== 1 ||
+        report.operation.trim().toLowerCase() !== lineCountOperation.toLowerCase()) throw Error('Choose a current line-count report.');
+    return report;
+  }
+  ipcMain.handle('creator-yard:capability-status', event => {
+    checkSender(event, yard);
+    return capabilityStatus();
+  });
+  ipcMain.handle('creator-yard:capability-build', async (event, id: unknown) => {
+    checkSender(event, yard);
+    textReport(id);
+    return buildCapabilityUpdate();
+  });
+  ipcMain.handle('creator-yard:capability-change', (event, action: unknown, digest: unknown) => {
+    checkSender(event, yard);
+    if ((action !== 'activate' && action !== 'rollback') || typeof digest !== 'string') throw Error('Invalid capability update action.');
+    return changeCapability(action,digest);
+  });
+  ipcMain.handle('creator-yard:capability-resume', (event, id: unknown, digest: unknown) => {
+    checkSender(event, yard);
+    const report = textReport(id);
+    if (!applyLocalCapability || typeof digest !== 'string') throw Error('Choose the active capability.');
+    return applyLocalCapability(report.id,digest,true);
+  });
   ipcMain.handle('creator-yard:get-private-job', (event, reportId: unknown) => {
     checkSender(event, yard);
     return releaseClient()?.getJob(reportForJob(reportId).id);
@@ -288,7 +316,7 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
   });
 
   owner.once('closed', () => {
-    for (const channel of ['open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint', 'managed-status', 'open-sandbox-setup', 'activate-build', 'launch-build', 'close-build', 'rollback-build', 'transfer-to-build', 'rebuild-job']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['capability-status', 'capability-build', 'capability-change', 'capability-resume', 'open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint', 'managed-status', 'open-sandbox-setup', 'activate-build', 'launch-build', 'close-build', 'rollback-build', 'transfer-to-build', 'rebuild-job']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

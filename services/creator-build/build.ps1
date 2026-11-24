@@ -21,6 +21,7 @@ try {
     $env:ELECTRON_CACHE = "$work\seed\electron-cache"
     $env:ELECTRON_BUILDER_CACHE = "$work\seed\builder-cache"
     $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+    $env:TABINET_OFFICIAL_COMMIT = $job.officialCommit
     & "$work\seed\node\node.exe" "$inputFolder\sandbox-guest.cjs" $work
     if ($LASTEXITCODE -eq 2) { $failure = 'acceptance-check-failed' }
     if ($LASTEXITCODE -ne 0) { throw 'Packaging worker exited unsuccessfully.' }

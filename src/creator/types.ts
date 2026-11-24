@@ -1,6 +1,12 @@
 export type CreatorReportEnd = 'goal-revised' | 'goal-stopped' | 'minion-retried' | 'capability-applied';
 
 export type LocalCsvOperation = 'normalize-headers' | 'combine-rows' | 'deduplicate-rows';
+export interface CapabilityPackage {
+  base: string; revision: number; operation: string; steps: string[]; checkedAt: string; digest: string;
+}
+export interface CapabilityUpdateStatus {
+  active: CapabilityPackage | null; draft: CapabilityPackage | null; previous: CapabilityPackage | null;
+}
 export interface LocalCsvPlan { version: 1; digest: string; operations: LocalCsvOperation[] }
 export interface LocalCapabilityProposal {
   plan: LocalCsvPlan;
@@ -59,6 +65,10 @@ export type SandboxSession = 'setup' | 'closed' | 'opening' | 'personal' | 'buil
 export interface ManagedStatus extends ManagedVersions { available: boolean; isOpen: boolean; session: SandboxSession }
 
 export interface CreatorYardAPI {
+  capabilityStatus(): Promise<CapabilityUpdateStatus>;
+  buildCapability(reportId: string): Promise<CapabilityUpdateStatus>;
+  changeCapability(action: 'activate' | 'rollback', digest: string): Promise<CapabilityUpdateStatus>;
+  resumeCapability(reportId: string, digest: string): Promise<void>;
   getPrivateJob(reportId: string): Promise<CreatorJobStatus | null | undefined>;
   requestPrivateBuild(reportId: string): Promise<CreatorJobStatus>;
   getProposal(): Promise<CreatorProposal | null | undefined>;

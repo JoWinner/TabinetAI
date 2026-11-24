@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite'
 import path from 'node:path'
+import { existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import electron from 'vite-plugin-electron/simple'
 import react from '@vitejs/plugin-react'
 
@@ -16,6 +18,8 @@ export default defineConfig({
       main: {
         // Shortcut of `build.lib.entry`.
         entry: 'electron/main.ts',
+        vite: { define: { __TABINET_BASE__: JSON.stringify(process.env.TABINET_OFFICIAL_COMMIT ||
+          (existsSync(path.join(__dirname, '.git')) ? execFileSync('git', ['rev-parse', 'HEAD'], {cwd:__dirname, encoding:'utf8'}).trim() : '')) } },
       },
       preload: {
         // Shortcut of `build.rollupOptions.input`.

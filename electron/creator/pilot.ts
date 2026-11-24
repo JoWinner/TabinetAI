@@ -54,7 +54,7 @@ async function readEnrollment(file: string, bytes: Buffer): Promise<string> {
   return legacy;
 }
 
-async function installationCredentials(file: string) {
+export async function installationCredentials(file: string) {
   let bytes: Buffer;
   try {
     bytes = await readFile(file);
