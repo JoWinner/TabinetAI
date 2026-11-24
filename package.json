@@ -2,8 +2,8 @@
   "name": "tabinet",
   "private": true,
   "author": "Jo Winner",
-  "version": "2.0.0-alpha.2",
-  "description": "Tabinet \u2014 give Master a goal and let Minions work across your browser tabs",
+  "version": "2.0.0",
+  "description": "Tabinet — give Master a goal and let Minions work across your browser tabs",
   "main": "dist-electron/main.js",
   "scripts": {
     "format": "prettier --write .",
@@ -93,7 +93,7 @@
   "build": {
     "appId": "com.jowinner.tabinetai",
     "productName": "TabinetAI",
-    "copyright": "Copyright \u00c2\u00a9 2024 Tabinet",
+    "copyright": "Copyright Â© 2024 Tabinet",
     "asar": true,
     "directories": {
       "output": "release/${version}"

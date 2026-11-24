@@ -489,12 +489,18 @@ export class MasterRuntime {
       ensureCurrent();
 
       const savedAt = new Date().toISOString();
+      const receipt = textSteps
+        ? finding + '. Tabinet verified the saved input ' + checkpoint.inputs[0].id
+          + ' (SHA-256 ' + checkpoint.inputs[0].digest + ') for Creator report ' + reportId
+          + '. This Minion resumed with approved capability ' + digest + ' and saved '
+          + artifact.name + ' (artifact ' + artifact.id + ').'
+        : finding;
       this.state.creatorReports = this.state.creatorReports?.map((entry) =>
         entry.checkpoint.id === reportId ? { ...entry, closedAt: savedAt, closeReason: 'capability-applied' } : entry);
       minion.creatorCheckpoint = undefined;
       if (this.state.handoffMinionId === minion.id) this.state.handoffMinionId = undefined;
       minion.creatorOutputId = artifact.id;
-      minion.result = finding;
+      minion.result = receipt;
       minion.evidence = [...(minion.evidence ?? []), {
         url: 'tabinet-workspace://local', label: 'Creator output', value: minion.result, capturedAt: savedAt,
       }];
@@ -505,7 +511,7 @@ export class MasterRuntime {
       this.forceFull.add(minion.id);
       requeueCapabilityDependents(this.state.minions, minion.number);
       this.workspace.activity(minion);
-      this.message('Master', minion.result + ' Minion ' + minion.number + ' can continue from its saved work.');
+      this.message('Master', finding + ' Minion ' + minion.number + ' can continue from its saved work.');
       const responseId = this.state.messages.at(-1)?.id;
       this.state.messages = this.state.messages.map((message) =>
         message.id === responseId ? { ...message, artifacts: [artifact] } : message);
