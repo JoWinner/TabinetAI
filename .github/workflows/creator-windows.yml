@@ -39,8 +39,7 @@ jobs:
       - name: Build and install Windows Setup
         run: |
           $version = node -p "require('./package.json').version"
-          $unpacked = (Resolve-Path "release/$version/win-unpacked").Path
-          npx --no-install electron-builder --win nsis --prepackaged "$unpacked" --publish never
+          node scripts/build-windows-setup.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = Get-Item "release/$version/TabinetAI-Windows-$version-Setup.exe"
           $destination = Join-Path $env:RUNNER_TEMP 'tabinetai-setup-check'
