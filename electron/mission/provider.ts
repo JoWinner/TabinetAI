@@ -130,6 +130,8 @@ async function codex(
         }
         if (event.type === "turn.failed" || event.type === "error") {
           const detail=event.error?.message??event.message;
+          // Codex emits transient reconnect notices as error events before it retries the same turn.
+          if (event.type === "error" && typeof detail === "string" && /^Reconnecting\.\.\. \d+\/\d+\b/.test(detail)) return;
           const safe=typeof detail==='string'?detail.replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').replace(/\s+/g,' ').slice(0,400):'';
           throw new Error(`Codex could not complete this request.${safe?` ${safe}`:' Check your sign-in, model, and usage limits.'}`);
         }
