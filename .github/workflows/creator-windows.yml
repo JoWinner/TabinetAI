@@ -15,6 +15,16 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
+      - name: Identify Windows Sandbox support on this runner
+        shell: pwsh
+        run: |
+          $feature = Get-WindowsOptionalFeature -Online | Where-Object FeatureName -eq 'Containers-DisposableClientVM'
+          $cli = Get-Command wsb.exe -ErrorAction SilentlyContinue
+          $os = Get-CimInstance Win32_OperatingSystem
+          "Runner OS: $($os.Caption) ($($os.BuildNumber))"
+          "Windows Sandbox feature: $(if ($feature) { $feature.State } else { 'Unavailable' })"
+          "Windows Sandbox CLI: $(if ($cli) { $cli.Source } else { 'Unavailable' })"
+          if ($cli) { & $cli.Source list --raw }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -42,7 +52,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($setup.Name)" | Set-Content -LiteralPath ($setup.FullName + '.sha256') -Encoding ascii
-      - run: node scripts/creator-local-resume-electron.cjs --handoff
+      - id: handoff
+        run: node scripts/creator-local-resume-electron.cjs --handoff
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tabinetai-windows-setup
@@ -58,6 +69,7 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Verify packaged personal capability with a fixture patch
+        if: ${{ !cancelled() && steps.handoff.outcome == 'success' }}
         run: node scripts/creator-personal-windows-smoke.cjs
 
   electron-smoke:
