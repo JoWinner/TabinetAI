@@ -473,8 +473,9 @@ export class MasterRuntime {
       let output;
       let finding;
       if (textSteps) {
-        finding = 'Nonblank lines: ' + executeTextSteps(textSteps,inputs[0]);
-        output = { name: 'line-count.txt', format: 'txt' as const, content: finding + '\n' };
+        const count = executeTextSteps(textSteps, inputs[0]);
+        finding = 'Nonblank lines: ' + count;
+        output = { name: 'line-count.txt', format: 'txt' as const, content: count + '\n' };
       } else {
         const plan = buildLocalCsvPlan(checkpoint);
         if (plan.digest !== digest) throw Error('The local tool no longer matches the reviewed proposal.');

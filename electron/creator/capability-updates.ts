@@ -125,11 +125,16 @@ export async function buildCapabilityUpdate() {
   if (settings.provider === 'none' && codexPath()) settings.provider = 'codex';
   const { value } = await reason(
     settings,
-    'Create a declarative text operation from the allowed primitives. Return a JSON object with a steps array. Use no code. The available primitives are count, discard-blank, and split-lines.',
+    'Compose a pipeline from the supplied primitives to produce the requested output. Choose their execution order by matching the input and output of each primitive. Return one JSON object with a steps property containing only an array of the selected primitive IDs in order. Do not rename, repeat, or add primitives. Do not use tools or write code.',
     {
       operation: lineCountOperation,
-      input: 'one UTF-8 text file',
-      expectedOutput: 'number of nonblank lines',
+      input: 'text',
+      expectedOutput: 'number of lines that contain non-whitespace characters',
+      primitives: {
+        count: { input: 'filtered lines', output: 'integer' },
+        'discard-blank': { input: 'lines', output: 'filtered lines' },
+        'split-lines': { input: 'text', output: 'lines' },
+      },
     },
     AbortSignal.timeout(120000),
   );
