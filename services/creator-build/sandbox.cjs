@@ -1,13 +1,15 @@
 const { execFile } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
-const { offlineSandboxConfiguration, sandboxCliAvailable, stopOwnedSandbox } = require('../../tools/personal-launcher/windows-sandbox.cjs');
+const { offlineSandboxConfiguration, sandboxCliAvailable, stopOwnedSandbox, sandboxSessionStatus } = require('../../tools/personal-launcher/windows-sandbox.cjs');
 const { archiveDigest } = require('../../tools/personal-launcher/staging.cjs');
-const { sha256 } = require('./source.cjs');
+const { git, sha256 } = require('./source.cjs');
+const { checksumSource, validateChecksumSource } = require('./checksum-source.cjs');
+const { verificationCases } = require('./probe.cjs');
 const { atomicWrite } = require('./jobs.cjs');
 
 const execute = promisify(execFile);
@@ -59,6 +61,16 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
         || !/^[a-f0-9]{64}$/.test(release.seedDigest)) {
       throw runnerFailure('build-inputs-unpinned');
     }
+    const checksum = !!git(checkout, ['diff', '--name-only', release.commit, 'HEAD', '--', checksumSource]).trim();
+    if (checksum) validateChecksumSource(git(checkout, ['show', 'HEAD:' + checksumSource]));
+    const registry = JSON.parse(git(checkout, ['show', 'HEAD:electron/creator/personal-text.json']));
+    const lines = registry.capabilities?.length === 1;
+    if (!require('node:util').isDeepStrictEqual(registry, { capabilities: lines
+      ? [{ operation: 'Count nonblank lines', steps: ['split-lines', 'discard-blank', 'count'] }] : [] })) {
+      throw runnerFailure('acceptance-check-failed');
+    }
+    const operations = { checksum, lines };
+    const cases = verificationCases(operations);
     const seed = path.join(seedRoot, release.seedDigest);
     const seedArchive = path.join(seed, 'seed.tar');
     if (!await regularFile(seedArchive).catch(() => false)
@@ -68,7 +80,7 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
     await mkdir(root, { recursive: true });
     await recoverRunner();
     const job = await mkdtemp(path.join(root, 'sandbox-'));
-    const id = randomUUID();
+    let id = randomUUID();
     let requested = false;
     let stopped = false;
     try {
@@ -82,11 +94,11 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
         windowsHide: true, timeout: 60_000,
       });
       await Promise.all([
-        ...['build.ps1', 'sandbox-guest.cjs', 'windows.cjs', 'source.cjs'].map(file =>
+        ...['build.ps1', 'sandbox-guest.cjs', 'windows.cjs', 'source.cjs', 'probe.cjs'].map(file =>
           copyFile(path.join(runnerSource, file), path.join(input, file))),
         copyFile(acceptanceCheck, path.join(input, 'acceptance.cjs')),
         writeFile(path.join(input, 'job.json'), JSON.stringify({
-          lockDigest, nodeVersion: release.nodeVersion, seedDigest: release.seedDigest, officialCommit: release.commit,
+          operations, lockDigest, nodeVersion: release.nodeVersion, seedDigest: release.seedDigest, officialCommit: release.commit,
           sourceDigest: await archiveDigest(snapshot),
         })),
       ]);
@@ -99,15 +111,16 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
         .catch(() => { throw runnerFailure('windows-sandbox-start-failed'); });
       const deadline = Date.now() + timeoutMs;
       let lastStage;
+      let lastInventory = Date.now();
       const statusFile = path.join(output, 'status.json');
       while (Date.now() < deadline) {
         const status = await readStatus(statusFile);
-        if (status?.stage !== lastStage && ['packaging', 'verifying'].includes(status?.stage)) {
+        if (status?.stage !== lastStage && ['preparing-inputs', 'packaging', 'verifying'].includes(status?.stage)) {
           lastStage = status.stage;
           onProgress(lastStage);
         }
         if (status?.stage === 'failed') {
-          const knownReasons = ['acceptance-check-failed', 'sandbox-app-control-blocked'];
+          const knownReasons = ['acceptance-check-failed', 'sandbox-app-control-blocked', 'sandbox-blocked-esbuild', 'sandbox-blocked-app-builder', 'sandbox-blocked-electron'];
           throw runnerFailure(knownReasons.includes(status.reason) ? status.reason : 'sandbox-packaging-failed');
         }
         if (status?.stage === 'complete') {
@@ -122,7 +135,48 @@ function createSandboxPackager({ root, seedRoot, acceptanceCheck, sandboxCli, ru
           }
           const archive = await readFile(archivePath);
           if (sha256(archive) !== status.digest) throw runnerFailure('sandbox-result-invalid');
-          return { archive, checks: status.checks };
+          // A fresh verifier gets only the frozen archive and challenges. Expected answers stay on the host.
+          const verification = path.join(job, 'verify-input');
+          const result = path.join(job, 'verify-output');
+          await mkdir(verification);
+          await mkdir(result);
+          const challenges = cases.map(probe => ({ ...probe, nonce: randomBytes(32).toString('hex') }));
+          await writeFile(path.join(verification, 'package.zip'), archive, { flag: 'wx' });
+          await copyFile(path.join(runnerSource, 'verify-archive.ps1'), path.join(verification, 'verify.ps1'));
+          await writeFile(path.join(verification, 'probe.json'), JSON.stringify({
+            digest: status.digest, cases: challenges.map(({ env, input, nonce }) => ({ env, input, nonce })),
+          }));
+          id = randomUUID();
+          atomicWrite(sessionFile, JSON.stringify({ id, directory: path.basename(job) }));
+          stopped = false;
+          onProgress('verifying-archive');
+          const config = offlineSandboxConfiguration([
+            { host: verification, guest: guestInput, readOnly: true },
+            { host: result, guest: guestOutput, readOnly: false },
+          ], 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + guestInput + '\\verify.ps1');
+          await run(sandboxCli, ['start', '--id', id, '--config', config], options)
+            .then(() => run(sandboxCli, ['connect', '--id', id], options))
+            .catch(() => { throw runnerFailure('windows-sandbox-start-failed'); });
+          const end = Date.now() + 180_000;
+          while (Date.now() < end) {
+            const verified = await readStatus(path.join(result, 'status.json'));
+            if (verified) {
+              if (verified.stage !== 'complete' || !Array.isArray(verified.results)
+                  || verified.results.length !== challenges.length
+                  || challenges.some((probe, i) => verified.results[i] !== probe.nonce + ':' + probe.expected)) {
+                throw runnerFailure('acceptance-check-failed');
+              }
+              return { archive, checks: ['Windows x64 package built offline', 'Browser workspace rendered in a fresh verifier',
+                ...cases.map(probe => probe.check)] };
+            }
+            await delay(1000);
+          }
+          throw runnerFailure('sandbox-build-interrupted');
+        }
+        if (Date.now() - lastInventory >= 5000) {
+          lastInventory = Date.now();
+          const inventory = await run(sandboxCli, ['list', '--raw'], { windowsHide: true, timeout: 4000 }).catch(() => undefined);
+          if (inventory && sandboxSessionStatus(inventory.stdout, undefined, id) !== 'building') throw runnerFailure('sandbox-build-interrupted');
         }
         await delay(1000);
       }

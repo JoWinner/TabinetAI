@@ -70,6 +70,7 @@
     "zustand": "^4.5.0"
   },
   "devDependencies": {
+    "acorn": "8.14.0",
     "@types/node": "^20.12.7",
     "@types/react": "^18.2.21",
     "@types/react-dom": "^18.2.7",
@@ -104,6 +105,15 @@
       "dist-electron/preload.js",
       "dist-electron/creator-preload.js"
     ],
+    "extraResources": [{
+      "from": ".",
+      "to": "creator-runner",
+      "filter": [
+        "services/creator-build/{seed,source,jobs,acceptance,probe,sandbox-guest,windows}.cjs",
+        "services/creator-build/{build,verify-archive}.ps1",
+        "tools/personal-launcher/staging.cjs", "shared/creator/manifest.cjs"
+      ]
+    }],
     "compression": "maximum",
     "win": {
       "target": [

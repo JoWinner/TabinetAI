@@ -6,7 +6,9 @@ import type { SandboxHandoff } from '../../tools/personal-launcher/managed.cjs';
 import { readCapabilityInputs } from '../master/checkpoints';
 import type { MasterState } from '../../src/master/types';
 import { validateHandoff, type GoalHandoff } from './handoff';
-import { hasPersonalLineCount, lineCountOperation } from './personal-text';
+import { lineCountOperation } from './personal-text';
+import { supportsPrivateOperation } from './personal-file';
+import { isChecksumOperation } from '../../shared/creator/checksum';
 
 const context = Buffer.from('TabinetAI isolated goal handoff v1');
 const maxInput = 8 * 1024 * 1024;
@@ -16,8 +18,8 @@ export async function sealSandboxHandoff(handoff: GoalHandoff, buildId: string):
   const minion = handoff.goal.minions.find(item => item.id === handoff.goal.handoffMinionId);
   const checkpoint = minion?.creatorCheckpoint;
   if (!minion || !checkpoint || checkpoint.id !== handoff.reportId || checkpoint.inputs.length !== 1
-      || checkpoint.request.operation.trim().toLowerCase() !== lineCountOperation.toLowerCase()) {
-    throw new Error('Choose a checkpoint for one saved text download.');
+      || (!isChecksumOperation(checkpoint.request.operation) && checkpoint.request.operation.trim().toLowerCase() !== lineCountOperation.toLowerCase())) {
+    throw new Error('Choose a checkpoint for one supported saved download.');
   }
   const identity = { id: handoff.goal.id, revision: handoff.goal.creatorRevision ?? '' };
   const [input] = await readCapabilityInputs(checkpoint, identity, minion, AbortSignal.timeout(15_000), maxInput);
@@ -38,7 +40,7 @@ export async function importSandboxHandoff(checkDestination: (id: string) => voi
   delete process.env.TABINETAI_CREATOR_HANDOFF_FILE;
   if (!key && !file) return;
   if (!key || !/^[a-f0-9]{64}$/.test(key) || file !== 'C:\\TabinetBuildInput\\checkpoint.bin'
-      || process.env.TABINETAI_MANAGED_INSTANCE !== '1' || !hasPersonalLineCount()) {
+      || process.env.TABINETAI_MANAGED_INSTANCE !== '1') {
     throw new Error('The selected build cannot open this checkpoint.');
   }
   const info = await lstat(file);
@@ -52,7 +54,8 @@ export async function importSandboxHandoff(checkDestination: (id: string) => voi
   const goal = payload.handoff.goal;
   checkDestination(goal.id);
   const minion = goal.minions.find(item => item.id === goal.handoffMinionId);
-  if (!minion || minion.downloads?.length !== 1 || typeof payload.input !== 'string') {
+  if (!minion?.creatorCheckpoint || !supportsPrivateOperation(minion.creatorCheckpoint.request.operation)
+      || minion.downloads?.length !== 1 || typeof payload.input !== 'string') {
     throw new Error('The checkpoint does not contain one saved download.');
   }
   const input = Buffer.from(payload.input, 'base64');

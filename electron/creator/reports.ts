@@ -48,6 +48,7 @@ export function creatorReports(goals: Iterable<MasterState>): CreatorReport[] {
       const closed = !!closedAt || checkpoint.goalRevision !== goal.creatorRevision;
       reports.push({
         id: checkpoint.id, goalTitle, minionNumber,
+        checkpointIdentity: { goalId: goal.id, revision: checkpoint.goalRevision, minionId: checkpoint.minionId },
         operation: checkpoint.request.operation, expectedOutput: checkpoint.request.expectedOutput,
         fileCount: checkpoint.inputs.length, events, localProposal, preparationError,
         transferred: !closed && goal.handoffMinionId === checkpoint.minionId

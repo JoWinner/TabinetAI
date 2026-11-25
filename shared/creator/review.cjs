@@ -7,7 +7,9 @@ function normalizeReview(review) {
       || !review.checks.every((check) => text(check, 500))) {
     throw new Error('The candidate is missing its review summary or verification results.');
   }
-  return { title: review.title, summary: review.summary, checks: [...review.checks] };
+  if (review.baseCommit !== undefined && !/^[0-9a-f]{40}$/.test(review.baseCommit)) throw Error('Invalid official source commit.');
+  return { title: review.title, summary: review.summary, checks: [...review.checks],
+    ...(review.baseCommit ? { baseCommit: review.baseCommit } : {}) };
 }
 
 function reviewDigest(review) {

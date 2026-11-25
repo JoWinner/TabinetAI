@@ -9,9 +9,10 @@ import { createManagedInstallation } from '../../tools/personal-launcher/managed
 import { createSandboxLauncher } from '../../tools/personal-launcher/sandbox-managed.cjs';
 import { validateHandoff, type GoalHandoff } from './handoff';
 import { checkpointProtectionAvailable, checkpointSizeLimit, protectCheckpoint } from './checkpoint-protection';
-import { creatorPilotClient, creatorPilotError, creatorPilotManagedConfig } from './pilot';
+import { configureCreatorPilot, creatorPilotClient, creatorPilotError, creatorPilotManagedConfig } from './pilot';
 import { sealSandboxHandoff } from './sandbox-handoff';
 import { buildCapabilityUpdate, capabilityStatus, changeCapability } from './capability-updates';
+import { isChecksumOperation } from '../../shared/creator/checksum';
 import { lineCountOperation } from './personal-text';
 import type { CreatorProposal, CreatorReport, CreatorYardSnapshot } from '../../src/creator/types';
 import type { MasterState } from '../../src/master/types';
@@ -194,6 +195,15 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
     checkSender(event, yard);
     return (await getManagedLauncher())?.status();
   });
+  ipcMain.handle('creator-yard:configure-local-builds', async event => {
+    checkSender(event, yard);
+    if (process.env.TABINETAI_MANAGED_INSTANCE === '1') throw Error('Use the official installation for setup.');
+    const selected = await dialog.showOpenDialog(yard!, { title: 'Choose the official TabinetAI source folder', properties: ['openDirectory'] });
+    if (selected.canceled) return false;
+    await configureCreatorPilot(selected.filePaths[0]);
+    managed = undefined;
+    return true;
+  });
   ipcMain.handle('creator-yard:open-sandbox-setup', (event) => {
     checkSender(event, yard);
     if (process.platform !== 'win32') throw new Error('Windows Sandbox setup is available on Windows.');
@@ -231,7 +241,8 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
     const job = await client?.getJob(report.id);
     const current = active && job?.candidateId !== active.id ? await client?.get() : undefined;
     const verifiedRebuild = current?.approved && current.candidateId === active?.id && current.packageDigest === active.digest
-      && current.review.checks.includes('Packaged capability counted nonblank lines in mixed-ending UTF-8 text');
+      && current.review.checks.includes(isChecksumOperation(report.operation)
+        ? 'Verified packaged Adler-32 against an independent checksum' : 'Packaged capability counted nonblank lines in mixed-ending UTF-8 text');
     if (!options.exportCheckpoint || report.state !== 'reported' || !active
         || job?.status !== 'ready' || (job.candidateId !== active.id && !verifiedRebuild)) {
       throw new Error('Activate the verified build for this report first.');
@@ -316,7 +327,7 @@ export function registerCreatorYard(owner: BrowserWindow, options: YardOptions) 
   });
 
   owner.once('closed', () => {
-    for (const channel of ['capability-status', 'capability-build', 'capability-change', 'capability-resume', 'open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint', 'managed-status', 'open-sandbox-setup', 'activate-build', 'launch-build', 'close-build', 'rollback-build', 'transfer-to-build', 'rebuild-job']) ipcMain.removeHandler('creator-yard:' + channel);
+    for (const channel of ['capability-status', 'capability-build', 'capability-change', 'capability-resume', 'open', 'snapshot', 'go-to-goal', 'get-proposal', 'approve-proposal', 'stage-proposal', 'open-trial', 'apply-local-capability', 'get-private-job', 'request-private-build', 'export-checkpoint', 'import-checkpoint', 'resume-checkpoint', 'managed-status', 'configure-local-builds', 'open-sandbox-setup', 'activate-build', 'launch-build', 'close-build', 'rollback-build', 'transfer-to-build', 'rebuild-job']) ipcMain.removeHandler('creator-yard:' + channel);
     if (yard && !yard.isDestroyed()) yard.destroy();
   });
 

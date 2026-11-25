@@ -111,7 +111,7 @@ function createReleaseClient({ origin, token, installationId, publicKey }) {
         || typeof job.updatedAt !== 'string' || !Number.isFinite(Date.parse(job.updatedAt))) {
       throw new Error('The release service returned an invalid Creator job.');
     }
-    const stage = ['starting-sandbox', 'packaging', 'verifying'].includes(job.stage) ? job.stage : undefined;
+    const stage = ['starting-sandbox', 'preparing-inputs', 'packaging', 'verifying', 'verifying-archive'].includes(job.stage) ? job.stage : undefined;
     const reason = typeof job.reason === 'string' && /^[a-z-]{1,80}$/.test(job.reason) ? job.reason : undefined;
     const candidateId = valid(job.candidateId, idPattern) ? job.candidateId : undefined;
     return { id, status: job.status, updatedAt: job.updatedAt, stage, reason, candidateId, superseded: job.superseded === true };

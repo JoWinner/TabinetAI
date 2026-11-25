@@ -7,6 +7,7 @@ import electronStore from "electron-store";
 import { registerIPCHandlers } from "./IPC/IPCHandlers";
 import { registerMissions } from "./mission/runtime";
 import { registerMaster } from './master/runtime';
+import { personalFileOutput } from './creator/personal-file';
 import { runPersonalLineCount } from './creator/personal-text';
 import { startCreatorPilot } from './creator/pilot';
 import { importSandboxHandoff } from './creator/sandbox-handoff';
@@ -93,7 +94,10 @@ function createWindow(transferredGoal?: MasterState) {
         );
         if (!mounted) throw new Error('The browser workspace did not render.');
         const sample = process.env.TABINETAI_CREATOR_PROBE_TEXT;
-        const result = sample === undefined ? probeNonce : probeNonce + ':' + runPersonalLineCount(Buffer.from(sample));
+        const binary = process.env.TABINETAI_CREATOR_PROBE_ADLER32;
+        let result = probeNonce;
+        if (binary !== undefined) result += ':' + personalFileOutput('Adler-32 checksum', Buffer.from(binary, 'base64')).content.trim();
+        else if (sample !== undefined) result += ':' + runPersonalLineCount(Buffer.from(sample));
         writeFileSync(probeFile, result, { flag: 'wx', flush: true });
         app.quit();
       } catch (error) {

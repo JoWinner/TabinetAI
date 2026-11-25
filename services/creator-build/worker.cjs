@@ -43,8 +43,8 @@ async function buildPersonal({
     onChecking?.();
     const result = await packageCandidate({ checkout, release, installationId, onProgress });
     const archive = Buffer.isBuffer(result) ? result : result?.archive;
-    const verifiedReview = draft ? normalizeReview({ title: draft.title, summary: draft.summary, checks: result?.checks })
-      : review && normalizeReview({ ...review, checks: review.checks ?? result?.checks });
+    const verifiedReview = draft ? normalizeReview({ title: draft.title, summary: draft.summary, checks: result?.checks, baseCommit: release.commit })
+      : review && normalizeReview({ ...review, checks: review.checks ?? result?.checks, baseCommit: release.commit });
     if (!Buffer.isBuffer(archive) || !archive.length) throw new Error('Candidate archive is empty');
     const generatedDigest = draft && sha256(draft.patch);
     if (draft) await savePatch(generatedDigest, draft.patch);

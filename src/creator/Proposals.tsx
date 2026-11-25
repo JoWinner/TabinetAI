@@ -30,6 +30,7 @@ export default function Proposals() {
   const [trialRequested, setTrialRequested] = useState(false);
   const [managed, setManaged] = useState<ManagedStatus>();
   const [rebuild, setRebuild] = useState<CreatorJobStatus | null>();
+  const [configuring, setConfiguring] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [versionNotice, setVersionNotice] = useState('');
   const sessionBusy = managed && ['opening', 'building', 'checking', 'closing', 'other'].includes(managed.session);
@@ -241,7 +242,7 @@ export default function Proposals() {
           <section className="yard-block"><h3>What changes</h3><p>{proposal.review.summary}</p></section>
           {managed && <section className="yard-block">
             <h3>Access</h3>
-            <p>Runs offline in Windows Sandbox. A checkpoint transfer shares the selected saved text download and goal with that version.</p>
+            <p>Runs offline in Windows Sandbox. A checkpoint transfer shares the selected saved download and goal with that version.</p>
           </section>}
           <section className="yard-block">
             <h3>Checks</h3>
@@ -252,6 +253,7 @@ export default function Proposals() {
             </ul>
             <details className="yard-build-details">
               <summary>Build details</summary>
+              {proposal.review.baseCommit && <p>Official commit <code>{proposal.review.baseCommit}</code></p>}
               <p>Candidate <code>{proposal.candidateId}</code></p>
               <p>SHA-256 <code>{proposal.packageDigest}</code></p>
             </details>
@@ -287,7 +289,15 @@ export default function Proposals() {
           {state === 'loading' ? <p role="status">Checking for a personal update…</p> : <>
             <h2>{state === 'failed' ? 'Could not verify proposals' : 'No proposals ready for review'}</h2>
             {state === 'failed' && <p>Refresh to check the release service again.</p>}
-            {state === 'unconfigured' && <p>Connect the personal release service to review update candidates here.</p>}
+            {(state === 'unconfigured' || state === 'failed') && <>
+              <p>Choose your official TabinetAI source folder. Creator checks the release tag and prepares the build tools on this PC.</p>
+              <button className="yard-primary" disabled={configuring} onClick={async () => {
+                setConfiguring(true);
+                try { if (await window.creatorYard.configureLocalBuilds()) refresh(); }
+                catch (failure) { setVersionNotice(failure instanceof Error ? failure.message.split("': ").at(-1)! : 'Local setup failed.'); }
+                finally { setConfiguring(false); }
+              }}>{configuring ? 'Preparing local build tools…' : 'Set up local builds'}</button>
+            </>}
           </>}
         </div>
       )}

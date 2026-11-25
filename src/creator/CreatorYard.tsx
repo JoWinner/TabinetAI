@@ -101,6 +101,13 @@ function ReportDetail({ report, showProposals, handoffAvailable }: {
         <p>{report.expectedOutput}</p>
       </section>
 
+      {report.checkpointIdentity && <details className="yard-build-details">
+        <summary>Checkpoint details</summary>
+        <p>Goal <code>{report.checkpointIdentity.goalId}</code></p>
+        <p>Revision <code>{report.checkpointIdentity.revision}</code></p>
+        <p>Minion <code>{report.checkpointIdentity.minionId}</code></p>
+        <p>Report <code>{report.id}</code></p>
+      </details>}
       {report.preparationError && <p className="yard-notice">{report.preparationError}</p>}
       {proposal && <section className="yard-block">
         <h3>Local capability</h3>

@@ -3,12 +3,15 @@ const { cp, mkdir, mkdtemp, readFile, rename, rm } = require('node:fs/promises')
 const path = require('node:path');
 const { archiveDigest } = require('../../tools/personal-launcher/staging.cjs');
 const { atomicWrite } = require('./jobs.cjs');
-const { checkoutOfficial, sha256 } = require('./source.cjs');
+const { checkoutOfficial, git, sha256 } = require('./source.cjs');
 
 async function prepareSeed({ root, mirror, commit, releaseId }) {
   if (process.platform !== 'win32' || process.arch !== 'x64' || !/^v22\.\d+\.\d+$/.test(process.version)
       || !/^[a-f0-9]{40}$/.test(commit) || !/^[A-Za-z0-9_.-]{1,128}$/.test(releaseId)) {
     throw new Error('Use Windows x64 Node 22, a full official commit SHA, and a release identifier.');
+  }
+  if (/^v\d+\./.test(releaseId) && git(mirror, ['rev-parse', '--verify', 'refs/tags/' + releaseId + '^{commit}']).trim() !== commit) {
+    throw Error('The official tag does not point to the selected commit.');
   }
   await mkdir(root, { recursive: true });
   const recordFile = path.join(root, 'official.json');
@@ -23,7 +26,8 @@ async function prepareSeed({ root, mirror, commit, releaseId }) {
   if ((pinnedCommit && pinnedCommit.commit !== commit) || (current?.id === releaseId && current.commit !== commit)) {
     throw new Error('A pinned release ID cannot be reassigned to a different commit.');
   }
-  if (current?.id === releaseId && current.nodeVersion === process.version && /^[a-f0-9]{64}$/.test(current.seedDigest)) {
+  const canonicalLock = sha256(git(mirror, ['show', commit + ':package-lock.json']));
+  if (current?.id === releaseId && current.lockDigest === canonicalLock && current.nodeVersion === process.version && /^[a-f0-9]{64}$/.test(current.seedDigest)) {
     const archive = path.join(root, 'seeds', current.seedDigest, 'seed.tar');
     if (await archiveDigest(archive).catch(() => '') === current.seedDigest) return current;
   }
@@ -32,6 +36,7 @@ async function prepareSeed({ root, mirror, commit, releaseId }) {
     const checkout = path.join(work, 'source');
     checkoutOfficial(work, mirror, checkout, commit);
     const lockDigest = sha256(await readFile(path.join(checkout, 'package-lock.json')));
+    if (lockDigest !== canonicalLock) throw Error('Checkout lockfile bytes do not match the selected commit.');
     const { version } = JSON.parse(await readFile(path.join(checkout, 'package.json'), 'utf8'));
     const seed = path.join(work, 'seed');
     const node = path.join(seed, 'node');
@@ -80,12 +85,12 @@ async function prepareSeed({ root, mirror, commit, releaseId }) {
 }
 
 if (require.main === module) {
-  const [root, commit, releaseId] = process.argv.slice(2);
+  const [root, commit, releaseId, mirror = path.resolve(__dirname, '../..')] = process.argv.slice(2);
   if (!root || !path.isAbsolute(root) || !commit || !releaseId) {
     console.error('Usage: node services/creator-build/seed.cjs <absolute pilot directory> <official commit SHA> <official release ID>');
     process.exitCode = 1;
   } else {
-    prepareSeed({ root, mirror: path.resolve(__dirname, '../..'), commit, releaseId })
+    prepareSeed({ root, mirror, commit, releaseId })
       .then(record => console.log('Pinned offline Windows build inputs for ' + record.id + '.'))
       .catch(error => { console.error(error.message); process.exitCode = 1; });
   }

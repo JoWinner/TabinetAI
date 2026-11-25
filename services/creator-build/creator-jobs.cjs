@@ -73,6 +73,7 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
         update('blocked', { reason: 'candidate-already-available' });
         return;
       }
+      let lastStage;
       const patches = path.join(directory, 'patches');
       const candidate = await buildPersonal({
         request: { installationId, releaseId: release.id, changeDigests: rebuild?.repair ? [] : approved },
@@ -90,12 +91,14 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
         savePatch: (digest, patch) => {
           mkdirSync(patches, { recursive: true, mode: 0o700 });
           atomicWrite(path.join(patches, digest + '.patch'), patch);
+          atomicWrite(path.join(patches, digest + '.request.json'), JSON.stringify(request));
         },
         onChecking: () => update('checking'),
-        onProgress: (stage) => update('checking', { stage }),
+        onProgress: (stage) => { lastStage = stage; update('checking', { stage }); },
       });
-      if (candidate.status !== 'ready') { update('blocked', { reason: candidate.reason }); return; }
-      if ((await currentRelease())?.id !== candidate.releaseId) {
+      if (candidate.status !== 'ready') { update('blocked', { reason: candidate.reason, stage: lastStage }); return; }
+      const current = await currentRelease();
+      if (current?.id !== candidate.releaseId || current.commit !== candidate.baseCommit) {
         update('blocked', { reason: 'official-release-changed' });
         return;
       }
@@ -136,14 +139,20 @@ function createCreatorJobs({ root, officialMirror, currentRelease, broker, allow
   async function repairApproved(installationId) {
     const request = await rebuildRequest(installationId);
     if (!request || broker.describe({ installationId }) || request.rebuild.changes.length !== 1
-        || allowedFiles.length !== 1 || allowedFiles[0] !== 'electron/creator/personal-text.json'
         || get(installationId, request.requestId)?.reason !== 'patch-conflict-or-policy') {
       throw invalidRequest('No supported personal capability conflict is available to repair.');
     }
+    const patch = path.join(ownerDirectory(installationId), 'patches', request.rebuild.changes[0]);
+    let original = read(patch + '.request.json');
+    if (!original) {
+      // Older pilot patches were limited to this one declarative registry.
+      if (!readFileSync(patch + '.patch', 'utf8').startsWith('diff --git a/electron/creator/personal-text.json b/electron/creator/personal-text.json\n')) {
+        throw invalidRequest('The original capability request is unavailable for automatic repair.');
+      }
+      original = { operation: 'Count nonblank lines', expectedOutput: 'Restore the approved nonblank line count.' };
+    }
     return enqueue(installationId, {
-      requestId: request.requestId + '-repair',
-      operation: 'Count nonblank lines',
-      expectedOutput: 'Restore the approved nonblank line count for a saved UTF-8 text download.',
+      ...original, requestId: request.requestId + '-repair',
     }, { ...request.rebuild, repair: true }, true);
   }
 

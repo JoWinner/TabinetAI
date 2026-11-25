@@ -20,7 +20,8 @@ import { buildLocalCsvPlan, runLocalCsvPlan } from '../creator/local-csv';
 import { exportCheckpoint } from '../creator/handoff';
 import { closeCreatorReports, creatorReports, saveCreatorReport } from '../creator/reports';
 import { registerCreatorYard } from '../creator/window';
-import { executeTextSteps, hasPersonalLineCount, lineCountOperation, runPersonalLineCount } from '../creator/personal-text';
+import { executeTextSteps, lineCountOperation } from '../creator/personal-text';
+import { personalFileOutput, supportsPrivateOperation } from '../creator/personal-file';
 import { requireActiveCapability } from '../creator/capability-updates';
 import { removeConsumedSandboxInput } from '../creator/sandbox-handoff';
 import { ArtifactStore } from './artifacts';
@@ -406,7 +407,8 @@ export class MasterRuntime {
     await this.execution;
     if (transferred) {
       const [minion] = selected;
-      if (await this.completePersonalTextCheckpoint(minion)) return;
+      if (await this.completePersonalFileCheckpoint(minion)) return;
+      if (process.env.TABINETAI_MANAGED_INSTANCE === '1') throw Error('This version cannot resume the saved operation. Open the verified version for this report.');
       const checkpoint = minion.creatorCheckpoint;
       const revision = this.state.creatorRevision;
       if (!checkpoint || !revision) throw Error('The imported checkpoint is unavailable.');
@@ -534,9 +536,9 @@ export class MasterRuntime {
     }
   }
 
-  async completePersonalTextCheckpoint(minion: Minion): Promise<boolean> {
+  async completePersonalFileCheckpoint(minion: Minion): Promise<boolean> {
     const checkpoint = minion.creatorCheckpoint;
-    if (!hasPersonalLineCount() || checkpoint?.request.operation.trim().toLowerCase() !== lineCountOperation.toLowerCase()) {
+    if (!checkpoint || !supportsPrivateOperation(checkpoint.request.operation)) {
       return false;
     }
     if (this.creatorWork || this.state.handoffMinionId !== minion.id || checkpoint.inputs.length !== 1
@@ -559,12 +561,15 @@ export class MasterRuntime {
       ensureCurrent();
       const [input] = await readCapabilityInputs(checkpoint, { id: this.state.id, revision: this.state.creatorRevision! },
         minion, signal, 8 * 1024 * 1024);
-      const result = 'Nonblank lines: ' + runPersonalLineCount(input);
+      const { result, name, content } = personalFileOutput(checkpoint.request.operation, input);
       ensureCurrent();
       const artifact = await artifactRoot().create(this.state.id, {
-        name: 'line-count.txt', format: 'txt', content: result + '\n',
+        name, format: 'txt', content,
       }, { signal, settings: this.settings() });
       ensureCurrent();
+      const written = await artifactRoot().read(this.state.id, artifact.id);
+      ensureCurrent();
+      if (!written.bytes.equals(Buffer.from(content))) throw Error('The saved report did not match the verified operation output.');
       const download = minion.downloads?.find(file => file.id === checkpoint.inputs[0].id);
       closeCreatorReports(this.state, 'capability-applied', new Set([minion.id]));
       minion.creatorCheckpoint = undefined;

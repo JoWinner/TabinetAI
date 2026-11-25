@@ -23,6 +23,7 @@ export interface CreatorLogEntry {
 export interface CreatorReport {
   id: string;
   goalTitle: string;
+  checkpointIdentity?: { goalId: string; revision: string; minionId: string };
   minionNumber: number;
   operation: string;
   expectedOutput: string;
@@ -46,14 +47,14 @@ export interface CreatorProposal {
   releaseId: string;
   packageDigest: string;
   approved: boolean;
-  review: { title: string; summary: string; checks: string[] };
+  review: { title: string; summary: string; checks: string[]; baseCommit?: string };
 }
 
 export interface CreatorJobStatus {
   id: string;
   status: 'queued' | 'authoring' | 'checking' | 'ready' | 'blocked' | 'interrupted';
   updatedAt: string;
-  stage?: 'starting-sandbox' | 'packaging' | 'verifying';
+  stage?: 'starting-sandbox' | 'preparing-inputs' | 'packaging' | 'verifying' | 'verifying-archive';
   reason?: string;
   candidateId?: string;
   superseded?: boolean;
@@ -77,6 +78,7 @@ export interface CreatorYardAPI {
   stageProposal(proposal: CreatorProposal): Promise<{ sandboxAvailable: boolean }>;
   openTrial(proposal: CreatorProposal): Promise<void>;
   managedStatus(): Promise<ManagedStatus | undefined>;
+  configureLocalBuilds(): Promise<boolean>;
   openSandboxSetup(): Promise<void>;
   activateBuild(proposal: CreatorProposal): Promise<ManagedStatus>;
   launchBuild(): Promise<ManagedStatus>;

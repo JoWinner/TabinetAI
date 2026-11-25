@@ -4,17 +4,22 @@ const { git } = require('./source.cjs');
 
 async function createScopedPatch({ checkout, allowedFiles, author, request }) {
   const sourceRoot = await realpath(checkout);
-  const files = await Promise.all(allowedFiles.map(async (name) => {
+  const files = (await Promise.all(allowedFiles.map(async (name) => {
     if (typeof name !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(name)
         || name.split('/').some((part) => part === '.' || part === '..' || part.toLowerCase() === '.git')) {
       throw new Error('Invalid source scope');
     }
     const absolute = path.join(sourceRoot, name);
-    if (!(await lstat(absolute)).isFile() || path.relative(absolute, await realpath(absolute)) !== '') {
+    const entry = await lstat(absolute).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!entry) return undefined; // An older official base can predate an editable source file.
+    if (!entry.isFile() || path.relative(absolute, await realpath(absolute)) !== '') {
       throw new Error('The scoped source must be an ordinary file inside the checkout');
     }
     return { path: name, content: await readFile(absolute, 'utf8') };
-  }));
+  }))).filter(Boolean);
+  if (!files.length) throw Error('The official source has no supported patch surface.');
 
   const result = await author({ request, files: files.map((file) => ({ ...file })) });
   if (!result || typeof result.title !== 'string' || !result.title.trim() || result.title.length > 240

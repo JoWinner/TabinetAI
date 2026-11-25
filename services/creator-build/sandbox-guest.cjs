@@ -28,7 +28,7 @@ async function main() {
       async verifyCandidate(context) {
         checking = true;
         await status('verifying');
-        checks = await verify(context);
+        checks = await verify({ ...context, operations: job.operations });
         if (!Array.isArray(checks) || !checks.length) throw new Error('The acceptance check returned no results.');
         checking = false;
       },

@@ -6,6 +6,7 @@ $work = Join-Path $env:TEMP ('tabinet-build-' + [guid]::NewGuid())
 $started = Get-Date
 $failure = 'sandbox-packaging-failed'
 try {
+    '{"stage":"preparing-inputs"}' | Set-Content -LiteralPath "$outputFolder\status.json" -Encoding ascii
     $job = Get-Content -LiteralPath (Join-Path $inputFolder 'job.json') -Raw | ConvertFrom-Json
     $source = Join-Path $inputFolder 'source.tar'
     if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $job.sourceDigest -or
@@ -33,7 +34,16 @@ try {
     } -ErrorAction SilentlyContinue | Where-Object {
         $_.ToXml().IndexOf($jobPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
     } | Select-Object -First 1
-    if ($blocked) { $failure = 'sandbox-app-control-blocked' }
+    if ($blocked) {
+        $failure = 'sandbox-app-control-blocked'
+        $xml = [xml]$blocked.ToXml()
+        $image = $xml.Event.EventData.Data | Where-Object Name -eq 'FileName' | Select-Object -First 1
+        switch ([IO.Path]::GetFileName([string]$image.'#text').ToLowerInvariant()) {
+            'esbuild.exe' { $failure = 'sandbox-blocked-esbuild' }
+            'app-builder.exe' { $failure = 'sandbox-blocked-app-builder' }
+            'tabinetai.exe' { $failure = 'sandbox-blocked-electron' }
+        }
+    }
     $temporary = Join-Path $outputFolder 'wrapper-status.tmp'
     @{stage='failed'; reason=$failure} | ConvertTo-Json -Compress | Set-Content -LiteralPath $temporary -Encoding ascii
     Move-Item -LiteralPath $temporary -Destination (Join-Path $outputFolder 'status.json') -Force
