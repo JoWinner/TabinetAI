@@ -1,3 +1,5 @@
+> Archived for future development on 26 November 2026. Start with [the journey and maintainer handover](docs/HANDOVER-2026-11-26.md). Source and supporting evidence were preserved before local cleanup.
+
 # Tabinet
 
 Give Master a goal. Let your Minions work across your browser tabs.
