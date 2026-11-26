@@ -1,3 +1,5 @@
+> [Cleanup record and retained local paths](docs/CLEANUP-2026-11-26.md). Both installed apps were removed. Automatic command review blocked the remaining recursive filesystem cleanup.
+
 > Archived for future development on 26 November 2026. Start with [the journey and maintainer handover](docs/HANDOVER-2026-11-26.md). Source and supporting evidence were preserved before local cleanup.
 
 # Tabinet
